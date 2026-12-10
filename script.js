@@ -688,7 +688,7 @@ function updateParticles(dt) {
 }
 
 const bullets = [];
-for (let i = 0; i < 64; i++) {
+for (let i = 0; i < 256; i++) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.9), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   m.visible = false; scene.add(m);
   bullets.push({ m: m, active: false, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0, speed: 0, life: 0, owner: 'p', dmg: 0 });
@@ -717,13 +717,13 @@ let pendingKnife = false;
 let activeWeapon = 'pistol', weaponT = 0;
 let vig = 0, chSpread = 0, hitT = 0, msgT = 0, camShake = 0, hurtSndT = 0;
 let shoulderSide = 1;   // hombro SOLO al apuntar (1 = derecho, -1 = izquierdo)
-let fpMode = false;                        // primera persona (tecla E)
+// La cámara permanece siempre en tercera persona.
 const MATCH_TIME = 180;                    // 3 minutos
 const match = { total: 6, teams: false, timeLeft: MATCH_TIME };
 const setup = { total: 6, teams: false };  // elecciones del menú
 let lastSec = -1;
 
-function isFP() { return fpMode && P.alive && (state === 'playing' || state === 'paused'); }
+function isFP() { return false; }
 function pitchClamp(v) { return isFP() ? clamp(v, -1.4, 1.4) : clamp(v, -0.6, 0.85); }
 
 const FIGHTER_INFO = [
@@ -775,8 +775,19 @@ const WP_RAW = [[-17, -18], [-17, -6], [-4, -8], [0, 6], [0, -2], [-12, 10], [12
 const WP = WP_RAW.filter(w => !blockedAt(w[0], w[1], 0.6, 0));
 
 function rayPlayer(ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
   const h = 1.9 - P.crouch * 0.55;
-  return segBox(ax, ay, az, bx - ax, by - ay, bz - az, P.x - 0.38, P.y, P.z - 0.38, P.x + 0.38, P.y + h, P.z + 0.38);
+  const zones = [
+    ['head', P.x - 0.38, P.y + 0.98, P.z - 0.38, P.x + 0.38, P.y + h, P.z + 0.38],
+    ['body', P.x - 0.38, P.y + 0.45, P.z - 0.38, P.x + 0.38, P.y + 1.02, P.z + 0.38],
+    ['body', P.x - 0.30, P.y, P.z - 0.20, P.x + 0.30, P.y + 0.46, P.z + 0.20]
+  ];
+  let best = null;
+  for (const z of zones) {
+    const t = segBox(ax, ay, az, dx, dy, dz, z[1], z[2], z[3], z[4], z[5], z[6]);
+    if (t >= 0 && (!best || t < best.t)) best = { t, part: z[0] };
+  }
+  return best;
 }
 // Primer luchador alcanzado por un segmento (excepto "exclude"). Devuelve {t, f, part} o null.
 function rayFighters(ax, ay, az, bx, by, bz, exclude) {
@@ -795,8 +806,8 @@ function rayFighters(ax, ay, az, bx, by, bz, exclude) {
     }
   }
   if (P !== exclude && P.alive) {
-    const t = rayPlayer(ax, ay, az, bx, by, bz);
-    if (t >= 0 && (!best || t < best.t)) best = { t: t, f: P, part: 'body' };
+    const hit = rayPlayer(ax, ay, az, bx, by, bz);
+    if (hit && (!best || hit.t < best.t)) best = { t: hit.t, f: P, part: hit.part };
   }
   return best;
 }
@@ -893,7 +904,7 @@ class Enemy {
     this.x = sp.x; this.z = sp.z; this.y = sp.y; this.vx = this.vz = this.vy = 0; this.onGround = true;
     this.yaw = rnd(-3, 3); this.hp = 3; this.alive = true; this.state = 'patrol';
     this.wp = null; this.idleT = rnd(0.2, 1.5); this.sawT = 99; this.hasLk = false;
-    this.reactT = 0; this.shootCd = rnd(0.3, 1); this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = rnd(0.8, 2);
+    this.reactT = 0; this.shootCd = 0; this.aimHead = Math.random() < 0.5; this.shotSoundT = 0; this.muzzleFxT = 0; this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = rnd(0.8, 2);
     this.coverT = 0; this.coverPt = null; this.coverCd = 0; this.stateT = 0; this.stun = 0;
     this.stabT = -1; this.stabCd = 0; this.stabHit = false; this.stabTgt = null;
     this.stuckT = 0; this.chkT = 0; this.chkX = this.x; this.chkZ = this.z;
@@ -982,8 +993,8 @@ class Enemy {
   fire(f, dist) {
     const m = this.ch.getMuzzle(tmpV);
     // Puntería exacta: apunta al centro de la cabeza o del torso (al azar) anticipando el movimiento
-    const head = Math.random() < 0.5;
-    let ty = f.y + (head ? (f === P ? 1.55 - P.crouch * 0.5 : 1.46) : (f === P ? 1.0 - P.crouch * 0.4 : 0.75));
+    const head = this.aimHead;
+    let ty = f.y + (head ? (f === P ? 1.55 - P.crouch * 0.5 : 1.46) : (f === P ? 0.78 - P.crouch * 0.25 : 0.75));
     const lead = Math.hypot(f.x - m.x, ty - m.y, f.z - m.z) / CFG.enemyBulletSpeed;
     const tx = f.x + (f.vx || 0) * lead, tz = f.z + (f.vz || 0) * lead;
     ty += (f.vy || 0) * lead;
@@ -992,8 +1003,15 @@ class Enemy {
     spawnBullet(m.x, m.y, m.z, dx, dy, dz, CFG.enemyBulletSpeed, this, CFG.enemyDmg);
     burst(m.x, m.y, m.z, 0xffb060, 3, 3, 0.07, 0.2, 0);
     this.ch.kick = 1; this.ch.muzzleT = 0.06;
-    this.shootCd = rnd(0.55, 1.05);
-    Snd.play('eshot', clamp(1 - Math.hypot(this.x - P.x, this.z - P.z) / 45, 0.12, 0.8));
+    this.shootCd = 0.09; // fuego automático rápido: aproximadamente 11 disparos por segundo
+    if (this.shotSoundT <= 0) {
+      Snd.play('eshot', clamp(1 - Math.hypot(this.x - P.x, this.z - P.z) / 45, 0.12, 0.8));
+      this.shotSoundT = 0.12;
+    }
+    if (this.muzzleFxT <= 0) {
+      burst(m.x, m.y, m.z, 0xffb060, 2, 3, 0.06, 0.16, 0);
+      this.muzzleFxT = 0.08;
+    }
     alertAround(this, 20);
   }
   hit(head, att) {
@@ -1037,6 +1055,7 @@ class Enemy {
       return;
     }
     this.coverCd -= dt; this.stabCd -= dt; this.shootCd -= dt; this.reactT -= dt; this.stun -= dt;
+    this.shotSoundT -= dt; this.muzzleFxT -= dt;
     this.avoidT -= dt; this.stateT += dt; this.invT -= dt;
     this.moving = false;
     ch.marker.visible = match.teams;
@@ -1049,10 +1068,15 @@ class Enemy {
     const see = !!(this.sees && tgt);
     if (see) {
       // Al detectar a un enemigo (o a uno nuevo) reacciona entre 0.5 y 1.5 s antes de actuar
-      const acq = this.sawT > 0.4 || tgt !== this.lastTgt;
+      const acq = this.sawT > 0.05 || tgt !== this.lastTgt;
       this.sawT = 0; this.setLk(tgt.x, tgt.z); this.lastTgt = tgt;
       if (this.state === 'patrol') { this.state = 'combat'; this.stateT = 0; }
-      if (acq) { this.reactT = rnd(0.5, 1.5); this.shootCd = 0; this.stabCd = Math.min(this.stabCd, 0); }
+      if (acq) {
+        this.reactT = rnd(0.5, 1.5);
+        this.aimHead = Math.random() < 0.5; // elige apuntar a cabeza o cuerpo al adquirir el objetivo
+        this.shootCd = 0;
+        this.stabCd = Math.min(this.stabCd, 0);
+      }
     } else this.sawT += dt;
 
     let faceYaw = null;
@@ -1076,7 +1100,7 @@ class Enemy {
         if (dist < 2.2) {
           this.setV(0, 0, dt);
           if (this.stabCd <= 0 && this.reactT <= 0 && !stunned) {
-            this.stabT = 0; this.stabCd = 1.4; this.stabHit = false; this.stabTgt = tgt; Snd.play('knife', 0.6);
+            this.stabT = 0; this.stabCd = 0.45; this.stabHit = false; this.stabTgt = tgt; Snd.play('knife', 0.6);
           }
         } else if (dist < 6.5 && (this.aggr || dist < 3.5)) {
           // Enemigo cerca: se lanza a por él con el cuchillo (y dispara mientras se acerca)
@@ -1119,7 +1143,7 @@ class Enemy {
         const v = this.stabTgt;
         if (v && v.alive && Math.hypot(v.x - this.x, v.z - this.z) < 2.5 && Math.abs(v.y - this.y) < 1.5) {
           Snd.play('knifehit', 0.7);
-          if (v === P) damagePlayer(CFG.enemyMelee, this); else v.hit(true, this);
+          if (v === P) damagePlayer(CFG.maxHp, this); else v.hit(true, this);
         }
       }
       if (this.stabT >= 0.4) this.stabT = -1;
@@ -1324,7 +1348,7 @@ function updateBullets(dt) {
         Snd.play('impact', b.owner === P ? 0.8 : 0.35);
       } else if (vic === P) {
         burst(hx, hy, hz, 0xff4a4a, 6, 4, 0.1, 0.4);
-        damagePlayer(b.dmg, b.owner);
+        damagePlayer(part === 'head' ? CFG.maxHp : b.dmg, b.owner);
       } else {
         const head = part === 'head';
         burst(hx, hy, hz, head ? 0xffe14a : vic.ch.cfg.helmet, head ? 12 : 7, 6, head ? 0.16 : 0.12, 0.5);
@@ -1634,11 +1658,6 @@ document.addEventListener('keydown', (e) => {
     // Apuntando: Q cambia el hombro de la cámara (para asomarse a un lado de la cobertura)
     shoulderSide = -shoulderSide;
     showMsg(shoulderSide > 0 ? 'HOMBRO DERECHO' : 'HOMBRO IZQUIERDO', 0.7);
-  }
-  if (e.code === 'KeyE' && !e.repeat) {
-    fpMode = !fpMode;
-    if (!fpMode) P.pitch = pitchClamp(P.pitch);
-    showMsg(fpMode ? 'PRIMERA PERSONA' : 'TERCERA PERSONA', 0.8);
   }
 });
 document.addEventListener('keyup', (e) => {
