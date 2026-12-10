@@ -796,21 +796,17 @@ if (net.socket) {
     net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...'); refreshNetworkStartButton();
   });
   net.socket.on('roomState', d => {
-    net.players=d.players||[]; if (d.maxPlayers) setup.total=d.maxPlayers; if (d.teams!==undefined) setup.teams=!!d.teams;
-    if (net.roomCode) netStatus('Sala '+net.roomCode+': '+net.players.length+'/'+d.maxPlayers+' jugadores conectados.');
-    syncNetworkSlots();
-  });
-  net.socket.on('networkError', m => netStatus(m));
-  net.socket.on('gameStarted', d => {
     net.players=d.players||[];
     if (d.maxPlayers) setup.total=d.maxPlayers;
     if (d.teams!==undefined) setup.teams=!!d.teams;
-    net.started=true;
-    // El servidor confirma el inicio a todos: anfitrión e invitados arrancan
-    // desde el mismo evento, evitando que el anfitrión se quede en el menú.
-    startMatch(true);
-    syncNetworkSlots();
+    if (net.roomCode) netStatus('Sala '+net.roomCode+': '+net.players.length+'/'+d.maxPlayers+' jugadores conectados.');
+    // Respaldo: si por cualquier motivo no se procesó gameStarted, el estado
+    // autoritativo de la sala también permite entrar a la partida.
+    if (d.started && setup.playMode==='online') enterOnlineMatch(d);
+    else syncNetworkSlots();
   });
+  net.socket.on('networkError', m => netStatus(m));
+  net.socket.on('gameStarted', d => enterOnlineMatch(d));
   net.socket.on('remoteHit', d => {
     const attacker=d.attackerId===net.playerId?P:net.remoteById[d.attackerId];
     if (d.victimId===net.playerId) {
@@ -832,20 +828,37 @@ if (net.socket) {
     f.name=s.name||f.name; setNameTag(f.ch,f.name);
   });
 }
+function enterOnlineMatch(data) {
+  if (data && Array.isArray(data.players)) net.players=data.players;
+  if (data && data.maxPlayers) setup.total=data.maxPlayers;
+  if (data && data.teams!==undefined) setup.teams=!!data.teams;
+  net.started=true;
+  // Evita reiniciar la partida si llegan gameStarted y roomState.started.
+  if (state!=='playing') startMatch(true);
+  syncNetworkSlots();
+}
 function syncNetworkSlots() {
   if (!net.started || !net.players.length) return;
   net.remoteById=Object.create(null);
-  for (let i=0;i<enemies.length;i++) { enemies[i].remotePlayer=false; enemies[i].remoteId=null; enemies[i].active=i+1<match.total; }
-  const sorted=net.players.slice().sort((a,b)=>a.slot-b.slot);
-  for (const p of sorted) {
-    if (p.playerId===net.playerId) continue;
-    const f=enemies[p.slot-1]; if (!f) continue;
-    f.remotePlayer=true; f.remoteId=p.playerId; f.name=p.name; f.active=true;
-    setNameTag(f.ch,f.name); f.ch.root.visible=true; net.remoteById[p.playerId]=f;
-  }
+  const remotePlayers=net.players
+    .filter(p=>p.playerId!==net.playerId)
+    .sort((a,b)=>a.slot-b.slot);
+  // P siempre representa al jugador local, sea cual sea su slot en el servidor.
+  // Los demás jugadores se asignan consecutivamente a los personajes Enemy.
   for (let i=0;i<enemies.length;i++) {
-    const f=enemies[i];
-    if (!f.remotePlayer) f.active=i+1<match.total;
+    const f=enemies[i], p=remotePlayers[i];
+    f.remotePlayer=!!p;
+    f.remoteId=p?p.playerId:null;
+    f.active=i<match.total-1;
+    if (p && i<match.total-1) {
+      f.name=p.name||'Jugador';
+      f.alive=true;
+      f.ch.root.visible=true;
+      setNameTag(f.ch,f.name);
+      net.remoteById[p.playerId]=f;
+    } else if (!p) {
+      f.ch.root.visible=f.active;
+    }
   }
 }
 function sendNetworkState() {
