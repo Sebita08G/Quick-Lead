@@ -720,8 +720,85 @@ let shoulderSide = 1;   // hombro SOLO al apuntar (1 = derecho, -1 = izquierdo)
 let fpMode = false; // R alterna entre primera y tercera persona.
 const MATCH_TIME = 180;                    // 3 minutos
 const match = { total: 6, teams: false, timeLeft: MATCH_TIME };
-const setup = { total: 6, teams: false };  // elecciones del menú
+const setup = { total: 6, teams: false, playMode: 'solo' };  // elecciones del menú
 let lastSec = -1;
+
+// Red LAN: el servidor coordina salas y retransmite estados de jugadores.
+const net = {
+  socket: typeof io === 'function' ? io() : null,
+  connected: false, roomCode: '', isHost: false, playerId: '',
+  slot: 0, players: [], started: false, remoteById: Object.create(null),
+  lastSend: 0, error: ''
+};
+function netStatus(message) { const n = $('network-status'); if (n) n.textContent = message; }
+function netCreateRoom() {
+  if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
+  const name = ($('player-name').value || '').trim().slice(0,16);
+  if (!name) return netStatus('Escribe un nombre antes de crear la sala.');
+  net.socket.emit('createRoom', { name, maxPlayers: setup.total, teams: setup.teams });
+}
+function netJoinRoom() {
+  if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
+  const name = ($('player-name').value || '').trim().slice(0,16);
+  const code = ($('room-code').value || '').trim().toUpperCase();
+  if (!name || !code) return netStatus('Escribe tu nombre y el código de sala.');
+  net.socket.emit('joinRoom', { name, code });
+}
+if (net.socket) {
+  net.socket.on('connect', () => { net.connected = true; if (setup.playMode === 'online') netStatus('Conectado al servidor.'); });
+  net.socket.on('disconnect', () => { net.connected = false; netStatus('Conexión perdida.'); });
+  net.socket.on('roomCreated', d => {
+    net.roomCode=d.code; net.isHost=true; net.playerId=d.playerId; net.slot=0;
+    net.players=d.players||[]; netStatus('Sala '+d.code+' creada. Comparte el código con tus amigos. Pulsa COMENZAR cuando estén listos.');
+    $('room-code').value=d.code;
+  });
+  net.socket.on('roomJoined', d => {
+    net.roomCode=d.code; net.isHost=false; net.playerId=d.playerId; net.slot=d.slot;
+    net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...');
+  });
+  net.socket.on('roomState', d => {
+    net.players=d.players||[];
+    if (net.roomCode) netStatus('Sala '+net.roomCode+': '+net.players.length+'/'+d.maxPlayers+' jugadores conectados.');
+    syncNetworkSlots();
+  });
+  net.socket.on('networkError', m => netStatus(m));
+  net.socket.on('gameStarted', d => {
+    net.players=d.players||[]; net.started=true;
+    if (!net.isHost) startMatch(true);
+    syncNetworkSlots();
+  });
+  net.socket.on('playerState', d => {
+    const f=net.remoteById[d.playerId];
+    if (!f || !d.state) return;
+    const s=d.state;
+    f.x=s.x; f.y=s.y; f.z=s.z; f.yaw=s.yaw; f.hp=s.hp; f.alive=s.alive;
+    f.ch.root.visible=f.alive; f.ch.root.position.set(f.x,f.y,f.z); f.ch.root.rotation.y=f.yaw;
+    f.as.speed=s.speed||0; f.as.run=!!s.run; f.as.crouch=s.crouch||0; f.as.aim=!!s.aim; f.as.pitch=s.pitch||0; f.as.stab=s.stab===undefined?-1:s.stab;
+    f.name=s.name||f.name;
+  });
+}
+function syncNetworkSlots() {
+  if (!net.started || !net.players.length) return;
+  net.remoteById=Object.create(null);
+  const sorted=net.players.slice().sort((a,b)=>a.slot-b.slot);
+  for (const p of sorted) {
+    if (p.playerId===net.playerId) continue;
+    const f=enemies[p.slot-1]; if (!f) continue;
+    f.remotePlayer=true; f.remoteId=p.playerId; f.name=p.name; f.active=true;
+    f.ch.root.visible=true; net.remoteById[p.playerId]=f;
+  }
+  for (let i=0;i<enemies.length;i++) {
+    const f=enemies[i];
+    if (!f.remotePlayer) f.active=i+1<match.total;
+  }
+}
+function sendNetworkState() {
+  if (setup.playMode!=='online' || !net.started || !net.socket || state!=='playing') return;
+  const now=performance.now(); if (now-net.lastSend<50) return; net.lastSend=now;
+  net.socket.emit('playerState',{state:{x:P.x,y:P.y,z:P.z,yaw:P.yaw,hp:P.hp,alive:P.alive,
+    speed:Math.hypot(P.vx,P.vz),run:!!keys.KeyC,crouch:P.crouch,aim:P.aim,pitch:P.pitch,stab:P.stabT>=0?P.stabT/0.32:-1}});
+}
+
 
 function isFP() { return fpMode; }
 function pitchClamp(v) { return isFP() ? clamp(v, -1.4, 1.4) : clamp(v, -0.6, 0.85); }
@@ -942,7 +1019,7 @@ function findSpawn(f) {
 /* ---------------------------------------------------------------- BOTS */
 class Enemy {
   constructor(idx, cfg, home) {
-    this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name;
+    this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name; this.remotePlayer = false; this.remoteId = null;
     this.ch = new Character(cfg); scene.add(this.ch.root);
     this.home = home; this.spawn = { x: home[0], z: home[1], y: home[2] || 0 };
     this.r = 0.42; this.active = true; this.team = 0; this.kills = 0; this.deaths = 0;
@@ -1099,6 +1176,10 @@ class Enemy {
 
   update(dt) {
     const ch = this.ch, as = this.as;
+    if (this.remotePlayer) {
+      ch.root.visible=this.alive; ch.root.position.set(this.x,this.y,this.z); ch.root.rotation.y=this.yaw;
+      ch.animate(dt, as); return;
+    }
     if (!this.alive) {
       ch.animate(dt, DEADA); this.sync();
       this.deadT += dt;
@@ -1602,12 +1683,18 @@ function applyPreview() {
   match.teams = setup.teams; match.timeLeft = MATCH_TIME;
 }
 
-function startMatch() {
+function startMatch(fromServer) {
+  if (setup.playMode==='online' && !fromServer) {
+    if (!net.roomCode || !net.isHost) { netStatus('Crea una sala primero. Los invitados esperan al anfitrión.'); return; }
+    net.socket.emit('startGame');
+    return;
+  }
   Snd.init();
   match.total = setup.total; match.teams = setup.teams; match.timeLeft = MATCH_TIME; lastSec = -1;
+  if (setup.playMode==='online') { net.started=true; syncNetworkSlots(); }
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i];
-    f.active = i < match.total; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
+    f.active = i < match.total && !f.remotePlayer; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
     f.ch.marker.material.color.setHex(TEAM_INFO[f.team].hex);
     f.ch.marker.visible = f.active && match.teams;
     if (i === 0) f.bcolor = 0xfff060;
@@ -1622,7 +1709,7 @@ function startMatch() {
   // Bots
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.active) { e.alive = false; continue; }
+    if (!e.active || e.remotePlayer) { if (!e.remotePlayer) e.alive = false; continue; }
     const p = findSpawn(e);
     e.spawn = { x: p.x, z: p.z, y: p.y }; e.reset();
   }
@@ -1691,6 +1778,8 @@ function wireUI() {
   const markSel = () => {
     document.querySelectorAll('#opt-total .opt').forEach(b => b.classList.toggle('sel', +b.dataset.total === setup.total));
     document.querySelectorAll('#opt-mode .opt').forEach(b => b.classList.toggle('sel', (b.dataset.teams === '1') === setup.teams));
+    $('btn-start').textContent = setup.playMode==='online' ? (net.isHost ? 'COMENZAR PARTIDA' : 'ESPERANDO ANFITRIÓN') : 'COMENZAR';
+    $('btn-start').disabled = setup.playMode==='online' && !net.isHost;
     $('mode-desc').textContent = setup.teams
       ? 'Dos equipos (ALFA y OMEGA) con el mismo número de jugadores. Siempre hay fuego amigo y matar a un compañero no suma. Tú juegas en ALFA.'
       : 'Todos contra todos: cada jugador va por su cuenta y gana quien consiga más kills.';
@@ -1701,6 +1790,16 @@ function wireUI() {
   $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', startMatch);
+  document.querySelectorAll('#opt-playmode .opt').forEach(b=>b.addEventListener('click',()=>{
+    setup.playMode=b.dataset.playmode;
+    document.querySelectorAll('#opt-playmode .opt').forEach(x=>x.classList.toggle('sel',x===b));
+    $('online-name-group').style.display=setup.playMode==='online'?'':'none';
+    $('online-room-group').style.display=setup.playMode==='online'?'':'none';
+    $('playmode-desc').textContent=setup.playMode==='online'?'Crea una sala LAN o únete con su código. Los espacios libres serán bots.':'Juega contra bots controlados por la IA.';
+    if(setup.playMode==='online') netStatus(net.connected?'Conectado al servidor.':'Conectando con el servidor...');
+  }));
+  $('btn-create-room').addEventListener('click',netCreateRoom);
+  $('btn-join-room').addEventListener('click',netJoinRoom);
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
   $('btn-quit').addEventListener('click', goTitle);
   $('btn-again').addEventListener('click', startMatch);
@@ -1774,6 +1873,7 @@ function simulate(dt) {
   separate();
   updateBullets(dt);
   recordKillerFrames();
+  sendNetworkState();
   if (match.timeLeft <= 0) { match.timeLeft = 0; endMatch(); }
 }
 
