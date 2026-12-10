@@ -60,6 +60,13 @@ io.on('connection', socket => {
     io.to(room.code).emit('gameStarted',{players:publicPlayers(room)});
     roomState(room);
   });
+  socket.on('hitRemote',data=>{
+    const room=rooms.get(socket.data.room);
+    const attacker=room?.players.get(socket.id);
+    const victim=room?.players.get(String(data?.victimId||''));
+    if (!room || !room.started || !attacker || !victim || victim.id===attacker.id) return;
+    io.to(room.code).emit('remoteHit',{attackerId:attacker.id,victimId:victim.id,head:!!data.head});
+  });
   socket.on('playerState',data=>{
     const room=rooms.get(socket.data.room), player=room?.players.get(socket.id);
     if (!room || !room.started || !player || !data?.state) return;
