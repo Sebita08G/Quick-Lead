@@ -335,6 +335,23 @@ function buildLevel() {
 }
 buildLevel();
 
+function setNameTag(character, name) {
+  if (!character.nameSprite) {
+    const canvas=document.createElement('canvas'); canvas.width=256; canvas.height=48;
+    const texture=new THREE.CanvasTexture(canvas); texture.minFilter=THREE.NearestFilter; texture.magFilter=THREE.NearestFilter;
+    const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false}));
+    sprite.scale.set(2.2,0.42,1); sprite.position.set(0,2.85,0); character.root.add(sprite);
+    character.nameTexture=texture; character.nameSprite=sprite; character._tagName='';
+  }
+  name=String(name||'Jugador').slice(0,16);
+  if (character._tagName===name) return;
+  const canvas=character.nameTexture.image, ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,256,48); ctx.fillStyle='rgba(5,8,20,.88)'; ctx.fillRect(0,0,256,48);
+  ctx.strokeStyle='#33f0ff'; ctx.lineWidth=4; ctx.strokeRect(2,2,252,44);
+  ctx.font='bold 25px Courier New'; ctx.textAlign='center'; ctx.fillStyle='#ffffff'; ctx.fillText(name,128,32);
+  character.nameTexture.needsUpdate=true; character._tagName=name;
+}
+
 /* -------------------------------------------------- GEOMETRÍA / COLISIONES */
 function segBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1) {
   let tmin = 0, tmax = 1, a, b, t;
@@ -742,16 +759,33 @@ function netCreateRoom() {
   if (!name) return netStatus('Escribe un nombre antes de crear la sala.');
   net.socket.emit('createRoom', { name, maxPlayers: setup.total, teams: setup.teams });
 }
-function netJoinRoom() {
+function netJoinRoom(codeOverride) {
   if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
   const name = ($('player-name').value || '').trim().slice(0,16);
-  const code = ($('room-code').value || '').trim().toUpperCase();
-  if (!name || !code) return netStatus('Escribe tu nombre y el código de sala.');
+  const code = String(codeOverride || $('room-code').value || '').trim().toUpperCase();
+  if (!name || !code) return netStatus('Escribe tu nombre y selecciona una sala.');
   net.socket.emit('joinRoom', { name, code });
 }
+function refreshRoomList() {
+  if (!net.socket || !net.connected) return netStatus('No estás conectado al servidor del anfitrión.');
+  net.socket.emit('listRooms');
+  netStatus('Buscando salas disponibles en este servidor...');
+}
+function renderRoomList(rooms) {
+  const box=$('rooms-list'); if (!box) return;
+  if (!rooms || !rooms.length) { box.innerHTML='<p class="desc">No hay salas disponibles. Puedes crear una nueva.</p>'; return; }
+  box.innerHTML=rooms.map(r=>{
+    const code=String(r.code||'').replace(/[^A-Z0-9]/g,'');
+    const host=String(r.hostName||'Anfitrión').replace(/[&<>"']/g,'');
+    const status=r.started?'EN CURSO':'ESPERANDO';
+    const disabled=r.started || r.players>=r.maxPlayers;
+    return '<div class="room-entry"><div><b>'+code+'</b><small>'+host+' · '+r.players+'/'+r.maxPlayers+' · '+status+'</small></div><button class="opt room-join" data-code="'+code+'" '+(disabled?'disabled':'')+'>'+(r.started?'EN CURSO':r.players>=r.maxPlayers?'LLENA':'UNIRSE')+'</button></div>';
+  }).join('');
+}
 if (net.socket) {
-  net.socket.on('connect', () => { net.connected = true; if (setup.playMode === 'online') netStatus('Conectado al servidor.'); });
-  net.socket.on('disconnect', () => { net.connected = false; netStatus('Conexión perdida.'); });
+  net.socket.on('connect', () => { net.connected = true; if (setup.playMode === 'online') { netStatus('Conectado al servidor del anfitrión.'); refreshRoomList(); } });
+  net.socket.on('disconnect', () => { net.connected = false; netStatus('Conexión perdida.'); renderRoomList([]); });
+  net.socket.on('roomsList', renderRoomList);
   net.socket.on('roomCreated', d => {
     net.roomCode=d.code; net.isHost=true; net.playerId=d.playerId; net.slot=0;
     net.players=d.players||[]; netStatus('Sala '+d.code+' creada. Comparte el código con tus amigos. Pulsa COMENZAR cuando estén listos.');
@@ -790,7 +824,7 @@ if (net.socket) {
     f.x=s.x; f.y=s.y; f.z=s.z; f.yaw=s.yaw; f.hp=s.hp; f.alive=s.alive;
     f.ch.root.visible=f.alive; f.ch.root.position.set(f.x,f.y,f.z); f.ch.root.rotation.y=f.yaw;
     f.as.speed=s.speed||0; f.as.run=!!s.run; f.as.crouch=s.crouch||0; f.as.aim=!!s.aim; f.as.pitch=s.pitch||0; f.as.stab=s.stab===undefined?-1:s.stab;
-    f.name=s.name||f.name;
+    f.name=s.name||f.name; setNameTag(f.ch,f.name);
   });
 }
 function syncNetworkSlots() {
@@ -802,7 +836,7 @@ function syncNetworkSlots() {
     if (p.playerId===net.playerId) continue;
     const f=enemies[p.slot-1]; if (!f) continue;
     f.remotePlayer=true; f.remoteId=p.playerId; f.name=p.name; f.active=true;
-    f.ch.root.visible=true; net.remoteById[p.playerId]=f;
+    setNameTag(f.ch,f.name); f.ch.root.visible=true; net.remoteById[p.playerId]=f;
   }
   for (let i=0;i<enemies.length;i++) {
     const f=enemies[i];
@@ -1038,14 +1072,7 @@ class Enemy {
   constructor(idx, cfg, home) {
     this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name; this.remotePlayer = false; this.remoteId = null;
     this.ch = new Character(cfg); scene.add(this.ch.root);
-    const tagCanvas=document.createElement('canvas'); tagCanvas.width=256; tagCanvas.height=48;
-    const tagCtx=tagCanvas.getContext('2d'); tagCtx.fillStyle='rgba(5,8,20,.88)'; tagCtx.fillRect(0,0,256,48);
-    tagCtx.strokeStyle='#33f0ff'; tagCtx.lineWidth=4; tagCtx.strokeRect(2,2,252,44);
-    tagCtx.font='bold 25px Courier New'; tagCtx.textAlign='center'; tagCtx.fillStyle='#ffffff'; tagCtx.fillText(this.name,128,32);
-    this.nameTexture=new THREE.CanvasTexture(tagCanvas); this.nameTexture.minFilter=THREE.NearestFilter; this.nameTexture.magFilter=THREE.NearestFilter;
-    this.nameSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:this.nameTexture,transparent:true,depthTest:false}));
-    this.nameSprite.scale.set(2.2,0.42,1); this.nameSprite.position.set(0,2.85,0); this.ch.root.add(this.nameSprite);
-    this._tagName=this.name;
+    setNameTag(this.ch,this.name);
     this.home = home; this.spawn = { x: home[0], z: home[1], y: home[2] || 0 };
     this.r = 0.42; this.active = true; this.team = 0; this.kills = 0; this.deaths = 0;
     this.bcolor = 0xff3a5a; this.crouch = 0;
@@ -1830,7 +1857,9 @@ function wireUI() {
     refreshNetworkStartButton();
   }));
   $('btn-create-room').addEventListener('click',netCreateRoom);
-  $('btn-join-room').addEventListener('click',netJoinRoom);
+  $('btn-join-room').addEventListener('click',()=>netJoinRoom());
+  $('btn-refresh-rooms').addEventListener('click',refreshRoomList);
+  $('rooms-list').addEventListener('click',e=>{const b=e.target.closest('.room-join');if(b&&!b.disabled){$('room-code').value=b.dataset.code;netJoinRoom(b.dataset.code);}});
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
   $('btn-quit').addEventListener('click', goTitle);
   $('btn-again').addEventListener('click', startMatch);
