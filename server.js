@@ -22,7 +22,7 @@ function publicPlayers(room) {
   return [...room.players.values()].map(p=>({playerId:p.id,name:p.name,slot:p.slot}));
 }
 function roomState(room) {
-  io.to(room.code).emit('roomState',{players:publicPlayers(room),maxPlayers:room.maxPlayers,started:room.started});
+  io.to(room.code).emit('roomState',{players:publicPlayers(room),maxPlayers:room.maxPlayers,teams:room.teams,started:room.started});
 }
 function cleanRoom(room) {
   if (!room.players.size) rooms.delete(room.code);
