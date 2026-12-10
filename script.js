@@ -731,6 +731,11 @@ const net = {
   lastSend: 0, error: ''
 };
 function netStatus(message) { const n = $('network-status'); if (n) n.textContent = message; }
+function refreshNetworkStartButton() {
+  const b=$('btn-start'); if (!b) return;
+  b.textContent=setup.playMode==='online'?(net.isHost?'COMENZAR PARTIDA':'ESPERANDO ANFITRIÓN'):'COMENZAR';
+  b.disabled=setup.playMode==='online'&&!net.isHost;
+}
 function netCreateRoom() {
   if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
   const name = ($('player-name').value || '').trim().slice(0,16);
@@ -750,11 +755,11 @@ if (net.socket) {
   net.socket.on('roomCreated', d => {
     net.roomCode=d.code; net.isHost=true; net.playerId=d.playerId; net.slot=0;
     net.players=d.players||[]; netStatus('Sala '+d.code+' creada. Comparte el código con tus amigos. Pulsa COMENZAR cuando estén listos.');
-    $('room-code').value=d.code;
+    $('room-code').value=d.code; refreshNetworkStartButton();
   });
   net.socket.on('roomJoined', d => {
     net.roomCode=d.code; net.isHost=false; net.playerId=d.playerId; net.slot=d.slot;
-    net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...');
+    net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...'); refreshNetworkStartButton();
   });
   net.socket.on('roomState', d => {
     net.players=d.players||[]; if (d.maxPlayers) setup.total=d.maxPlayers; if (d.teams!==undefined) setup.teams=!!d.teams;
@@ -1816,11 +1821,13 @@ function wireUI() {
   $('btn-start').addEventListener('click', startMatch);
   document.querySelectorAll('#opt-playmode .opt').forEach(b=>b.addEventListener('click',()=>{
     setup.playMode=b.dataset.playmode;
+    if (setup.playMode==='solo') { net.started=false; net.roomCode=''; net.isHost=false; net.remoteById=Object.create(null); enemies.forEach(e=>{e.remotePlayer=false;e.remoteId=null;}); }
     document.querySelectorAll('#opt-playmode .opt').forEach(x=>x.classList.toggle('sel',x===b));
     $('online-name-group').style.display=setup.playMode==='online'?'':'none';
     $('online-room-group').style.display=setup.playMode==='online'?'':'none';
     $('playmode-desc').textContent=setup.playMode==='online'?'Crea una sala LAN o únete con su código. Los espacios libres serán bots.':'Juega contra bots controlados por la IA.';
     if(setup.playMode==='online') netStatus(net.connected?'Conectado al servidor.':'Conectando con el servidor...');
+    refreshNetworkStartButton();
   }));
   $('btn-create-room').addEventListener('click',netCreateRoom);
   $('btn-join-room').addEventListener('click',netJoinRoom);
