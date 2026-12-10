@@ -1,0 +1,26 @@
+QUICK LEAD - Shooter 3D en tercera persona (HTML + CSS + JavaScript + Three.js)
+
+CÓMO JUGAR
+1. Descomprime el ZIP.
+2. Abre index.html con Chrome, Edge o Firefox. Three.js va incluido en lib/three.min.js
+   (si falta, se carga por CDN). Funciona sin internet.
+   Opcional: en esta carpeta ejecuta  python -m http.server 8000  y abre http://localhost:8000
+3. Pantalla de título -> JUGAR -> elige personajes (4, 6, 8 o 10) y modo
+   (Todos contra todos / Equipos) -> COMENZAR. El ratón queda capturado. ESC pausa.
+
+PARTIDA
+- 3 minutos. Gana quien consiga más kills (o el equipo con más kills). Empate si igualan.
+- Si mueres reapareces a los pocos segundos en otro punto del mapa; los bots también.
+- Equipos: 2 equipos (ALFA y OMEGA) con el mismo número de jugadores, siempre con fuego amigo
+  (matar a un compañero no suma). Los compañeros se reconocen por el rombo de color sobre la cabeza.
+- Cabeza: muerte instantánea. Torso o extremidades: 3 impactos (bots). Cuchillo: muerte instantánea.
+
+CONTROLES
+W A S D mover | C correr | Shift agacharse | Espacio saltar | Ratón cámara
+Clic izq. disparar | Clic der. apuntar | Q (apuntando) cambiar de hombro
+F cuchillo | E primera / tercera persona | ESC pausa
+
+Ajustes rápidos (velocidad de balas, daño, reaparición...) en el objeto CFG al inicio de script.js.
+
+IA: los bots tienen puntería exacta (cabeza o cuerpo al azar), usan el cuchillo si hay un enemigo cerca
+y reaccionan entre 0.5 y 1.5 s tras detectar a un enemigo.
