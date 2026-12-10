@@ -30,7 +30,7 @@ function cleanRoom(room) {
 
 io.on('connection', socket => {
   socket.on('createRoom', data => {
-    const name=String(data?.name||'').trim().slice(0,16);
+    const name=String(data?.name||'').replace(/[<>"'&]/g,'').trim().slice(0,16);
     const maxPlayers=Math.max(2,Math.min(10,Number(data?.maxPlayers)||6));
     if (!name) return socket.emit('networkError','Escribe un nombre válido.');
     const room={code:code(),host:socket.id,maxPlayers,teams:!!data.teams,started:false,players:new Map()};
