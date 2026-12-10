@@ -802,8 +802,13 @@ if (net.socket) {
   });
   net.socket.on('networkError', m => netStatus(m));
   net.socket.on('gameStarted', d => {
-    net.players=d.players||[]; net.started=true;
-    if (!net.isHost) startMatch(true);
+    net.players=d.players||[];
+    if (d.maxPlayers) setup.total=d.maxPlayers;
+    if (d.teams!==undefined) setup.teams=!!d.teams;
+    net.started=true;
+    // El servidor confirma el inicio a todos: anfitrión e invitados arrancan
+    // desde el mismo evento, evitando que el anfitrión se quede en el menú.
+    startMatch(true);
     syncNetworkSlots();
   });
   net.socket.on('remoteHit', d => {
