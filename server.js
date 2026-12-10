@@ -11,6 +11,7 @@ const rooms = new Map();
 
 app.use(express.static(__dirname));
 app.get('/health', (_req,res)=>res.json({ok:true,rooms:rooms.size}));
+app.get('/api/rooms', (_req,res)=>res.json([...rooms.values()].map(publicRoom)));
 
 function code() {
   const chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -23,12 +24,19 @@ function publicPlayers(room) {
 }
 function roomState(room) {
   io.to(room.code).emit('roomState',{players:publicPlayers(room),maxPlayers:room.maxPlayers,teams:room.teams,started:room.started});
+  broadcastRooms();
 }
+function publicRoom(room) {
+  const host=room.players.get(room.host);
+  return {code:room.code,hostName:host?.name||'Anfitrión',players:room.players.size,maxPlayers:room.maxPlayers,teams:room.teams,started:room.started};
+}
+function broadcastRooms() { io.emit('roomsList',[...rooms.values()].map(publicRoom)); }
 function cleanRoom(room) {
   if (!room.players.size) rooms.delete(room.code);
 }
 
 io.on('connection', socket => {
+  socket.on('listRooms',()=>socket.emit('roomsList',[...rooms.values()].map(publicRoom)));
   socket.on('createRoom', data => {
     const name=String(data?.name||'').replace(/[<>"'&]/g,'').trim().slice(0,16);
     const maxPlayers=Math.max(2,Math.min(10,Number(data?.maxPlayers)||6));
