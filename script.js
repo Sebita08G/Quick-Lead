@@ -1875,7 +1875,23 @@ document.addEventListener('pointerlockchange', () => {
   } else {
     mouse.left = mouse.right = false;
     for (const k in keys) keys[k] = false;
-    if (state === 'playing') { state = 'paused'; showScreen('pause'); }
+    if (state === 'playing' && setup.playMode === 'online' && net.started) {
+      // En online, perder el bloqueo del ratón (por ejemplo, al pulsar ESC)
+      // no pausa la simulación ni detiene el tiempo de la partida.
+      showScreen(null);
+      showMsg('PARTIDA ONLINE: HAZ CLIC PARA VOLVER A CONTROLAR LA CÁMARA', 2.5);
+    } else if (state === 'playing') {
+      state = 'paused';
+      showScreen('pause');
+    }
+  }
+});
+// El navegador libera el ratón al pulsar ESC. En online, un clic permite
+// recuperar el control de la cámara sin pausar ni reiniciar la partida.
+canvas.addEventListener('click', () => {
+  if (state === 'playing' && setup.playMode === 'online' && net.started &&
+      document.pointerLockElement !== canvas) {
+    requestLock();
   }
 });
 document.addEventListener('pointerlockerror', () => { /* el usuario puede volver a hacer clic */ });
