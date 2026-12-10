@@ -1758,7 +1758,7 @@ function startMatch(fromServer) {
   }
   // Jugador
   P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; deathCam = null; killReplay = null; deathSequenceT = 0; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
-  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0;
+  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0; setNameTag(P.ch,($('player-name')?.value||'Jugador').trim()||'Jugador');
   const pp = findSpawn(P);
   P.x = pp.x; P.z = pp.z; P.y = pp.y; P.yaw = P.cy = Math.atan2(-pp.x, -pp.z); P.alive = true;
   P.ch.root.position.set(P.x, P.y, P.z); P.ch.root.rotation.y = P.cy;
