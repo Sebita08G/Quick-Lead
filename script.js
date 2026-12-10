@@ -1001,7 +1001,6 @@ class Enemy {
     let dx = tx - m.x, dy = ty - m.y, dz = tz - m.z;
     const l = Math.hypot(dx, dy, dz) || 1; dx /= l; dy /= l; dz /= l;
     spawnBullet(m.x, m.y, m.z, dx, dy, dz, CFG.enemyBulletSpeed, this, CFG.enemyDmg);
-    burst(m.x, m.y, m.z, 0xffb060, 3, 3, 0.07, 0.2, 0);
     this.ch.kick = 1; this.ch.muzzleT = 0.06;
     this.shootCd = 0.09; // fuego automático rápido: aproximadamente 11 disparos por segundo
     if (this.shotSoundT <= 0) {
@@ -1169,7 +1168,7 @@ class Enemy {
     this.sync();
     this.crouch = this.atCover ? 1 : 0;
     as.speed = spd; as.run = spd > 4.5; as.crouch = this.crouch; as.aim = this.state === 'combat' && see;
-    as.pitch = see ? clamp(Math.atan2((tgt.y + 1.0) - (this.y + 1.2), dist), -0.5, 0.5) : 0;
+    as.pitch = see ? clamp(Math.atan2((tgt.y + (this.aimHead ? 1.5 : 0.75)) - (this.y + 1.2), dist), -0.5, 0.5) : 0;
     as.stab = this.stabT >= 0 ? this.stabT / 0.4 : -1; as.dead = false;
     ch.animate(dt, as);
   }
