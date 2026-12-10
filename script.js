@@ -14,10 +14,10 @@ const CFG = {
   res: 0.7,              // escala de resolución interna (menor = más pixelado)
   sens: 0.0022,          // sensibilidad del ratón
   fireRate: 0.17,        // segundos entre disparos del jugador
-  maxHp: 100,
+  maxHp: 3,
   regenDelay: 3.0,       // segundos sin daño antes de regenerar
   regenRate: 24,         // vida por segundo
-  enemyDmg: 8,
+  enemyDmg: 1,
   enemyMelee: 28,
   lives: 5,              // vidas del jugador
   enemyRespawn: 3,       // segundos hasta que un bot muerto reaparece
@@ -1072,7 +1072,7 @@ class Enemy {
       if (this.state === 'patrol') { this.state = 'combat'; this.stateT = 0; }
       if (acq) {
         this.reactT = rnd(0.5, 1.5);
-        this.aimHead = Math.random() < 0.5; // elige apuntar a cabeza o cuerpo al adquirir el objetivo
+        this.aimHead = Math.random() < 0.25; // 25% cabeza, 75% cuerpo
         this.shootCd = 0;
         this.stabCd = Math.min(this.stabCd, 0);
       }
@@ -1096,15 +1096,15 @@ class Enemy {
       if (see) {
         faceYaw = Math.atan2(dx, dz);
         const canFire = this.reactT <= 0 && this.shootCd <= 0 && this.stabT < 0 && !stunned && Math.abs(angDiff(this.yaw, faceYaw)) < 0.6;
-        if (dist < 2.2) {
+        if (dist < 2.5) {
+          // A distancia de contacto, prioriza el cuchillo: mata de un solo impacto.
           this.setV(0, 0, dt);
           if (this.stabCd <= 0 && this.reactT <= 0 && !stunned) {
             this.stabT = 0; this.stabCd = 0.45; this.stabHit = false; this.stabTgt = tgt; Snd.play('knife', 0.6);
           }
-        } else if (dist < 6.5 && (this.aggr || dist < 3.5)) {
-          // Enemigo cerca: se lanza a por él con el cuchillo (y dispara mientras se acerca)
-          this.steer(tgt.x, tgt.z, stunned ? 0 : 6.6, dt);
-          if (canFire) this.fire(tgt, dist);
+        } else if (dist < 5.0) {
+          // Si el rival está cerca, corre hacia él y NO dispara: busca rematarlo con el cuchillo.
+          this.steer(tgt.x, tgt.z, stunned ? 0 : 7.2, dt);
         } else {
           if (dist > 19) this.steer(tgt.x, tgt.z, stunned ? 0 : 5.4, dt);
           else {
@@ -1456,7 +1456,7 @@ function updateHud(force) {
   if (hp !== lastHp || force) {
     lastHp = hp;
     el.hpFill.style.width = (P.hp / CFG.maxHp * 100) + '%';
-    el.hpFill.classList.toggle('low', P.hp < 30);
+    el.hpFill.classList.toggle('low', P.hp <= 1);
     el.hpTxt.textContent = hp;
   }
   if (P.kills !== lastKills || force) { lastKills = P.kills; el.en.textContent = P.kills; }
