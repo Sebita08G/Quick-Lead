@@ -69,7 +69,11 @@
     </div>
     <div class="grp" id="online-room-group" style="display:none">
       <div class="lbl">SALA MULTIJUGADOR</div>
-      <input id="room-code" class="net-input" maxlength="6" placeholder="Código de sala">
+      <div id="rooms-list" class="rooms-list"><p class="desc">Conéctate al servidor del anfitrión para ver sus salas.</p></div>
+      <div class="opts" style="margin:8px 0">
+        <button class="opt" id="btn-refresh-rooms">ACTUALIZAR SALAS</button>
+      </div>
+      <input id="room-code" class="net-input" maxlength="5" placeholder="Código de sala">
       <div class="opts" style="margin-top:8px">
         <button class="opt" id="btn-create-room">CREAR SALA</button>
         <button class="opt" id="btn-join-room">UNIRSE</button>
