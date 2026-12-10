@@ -756,6 +756,7 @@ const muzzleLight = new THREE.PointLight(0xffd070, 0, 9);
 scene.add(muzzleLight);
 const tmpV = new THREE.Vector3();
 const cam = { x: 0, y: 2, z: 20, init: false };
+let deathCam = null; // Vista del atacante durante la cámara de muerte.
 
 const fighters = [];     // [P, ...bots]
 function isEnemyOf(a, b) { return a !== b && (!match.teams || a.team !== b.team); }
@@ -1050,7 +1051,7 @@ class Enemy {
     if (!this.alive) {
       ch.animate(dt, DEADA); this.sync();
       this.deadT += dt;
-      if (this.deadT > CFG.enemyRespawn) this.respawn();
+      if (this.deadT > 5) this.respawn();
       return;
     }
     this.coverCd -= dt; this.stabCd -= dt; this.shootCd -= dt; this.reactT -= dt; this.stun -= dt;
@@ -1200,13 +1201,30 @@ function damagePlayer(n, att) {
   P.ch.flashT = 0.12; P.ch.hitT = 0.25;
   if (time - hurtSndT > 0.25) { Snd.play('hurt', 0.8); hurtSndT = time; }
   if (P.hp <= 0) {
-    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = 2.2;
+    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = 5;
+    deathCam = captureKillerView(att);
+    showMsg('ELIMINADO POR ' + (att && att.name ? att.name : 'ENEMIGO'), 5, true);
     P.stabT = -1; mouse.left = mouse.right = false; P.aim = false;
     P.ch.marker.visible = false;
     Snd.play('death');
     showMsg('HAS CAÍDO', 1.8, true);
     creditKill(att, P, false);
   }
+}
+
+function captureKillerView(att) {
+  if (!att || !att.alive) return null;
+  const yaw = att.yaw || 0;
+  const pitch = att === P ? P.pitch : (att.aimHead ? 0.18 : -0.08);
+  const firstPerson = att === P ? fpMode : true; // Bots: primera persona por defecto.
+  const cp = Math.cos(pitch), dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
+  if (firstPerson) {
+    const eye = att === P ? 1.62 - P.crouch * 0.5 : 1.62;
+    return { x: att.x + dx * 0.12, y: att.y + eye, z: att.z + dz * 0.12, dx, dy, dz, firstPerson };
+  }
+  const rx = -Math.cos(yaw), rz = Math.sin(yaw);
+  const x = att.x + rx * 0.9 - dx * 4.3, y = att.y + 1.85 - dy * 4.3, z = att.z + rz * 0.9 - dz * 4.3;
+  return { x, y, z, dx, dy, dz, firstPerson };
 }
 
 function respawnPlayer() {
@@ -1216,7 +1234,7 @@ function respawnPlayer() {
   P.hp = CFG.maxHp; P.alive = true; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0; P.stabT = -1;
   P.lastHit = -99; P.invT = 2.5;
   P.ch.revive(); P.ch.flashT = 0;
-  cam.init = false; vig = 0; el.vig.style.opacity = 0;
+  cam.init = false; deathCam = null; vig = 0; el.vig.style.opacity = 0;
   burst(p.x, p.y + 1.0, p.z, 0x33f0ff, 16, 5, 0.14, 0.7, -2);
   showMsg('¡RENACES!', 1.2);
   updateHud(true);
@@ -1378,6 +1396,14 @@ function updateCamera(dt) {
     P.ch.root.visible = true; VM.root.visible = false;
     return;
   }
+  if (!P.alive && deathCam) {
+    camera.position.set(deathCam.x, deathCam.y, deathCam.z);
+    camera.lookAt(deathCam.x + deathCam.dx * 20, deathCam.y + deathCam.dy * 20, deathCam.z + deathCam.dz * 20);
+    camera.fov = deathCam.firstPerson ? 80 : 72; camera.updateProjectionMatrix();
+    P.ch.root.visible = false; VM.root.visible = false;
+    cam.x = deathCam.x; cam.y = deathCam.y; cam.z = deathCam.z;
+    return;
+  }
   const cp = Math.cos(P.pitch), sp = Math.sin(P.pitch);
   const dx = Math.sin(P.yaw) * cp, dy = sp, dz = Math.cos(P.yaw) * cp;
   const rx = -Math.cos(P.yaw), rz = Math.sin(P.yaw);
@@ -1526,7 +1552,7 @@ function startMatch() {
     else f.bcolor = match.teams ? TEAM_INFO[f.team].bullet : 0xff3a5a;
   }
   // Jugador
-  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
+  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; deathCam = null; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
   P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0;
   const pp = findSpawn(P);
   P.x = pp.x; P.z = pp.z; P.y = pp.y; P.yaw = P.cy = Math.atan2(-pp.x, -pp.z); P.alive = true;
@@ -1540,7 +1566,7 @@ function startMatch() {
   }
   bullets.forEach(b => { b.active = false; b.m.visible = false; });
   particles.forEach(p => { p.on = false; p.m.visible = false; });
-  feedItems.length = 0; lastFeed = ''; lastBoard = '';
+  feedItems.length = 0; lastFeed = ''; lastBoard = ''; deathCam = null;
   vig = 0; camShake = 0; cam.init = false; activeWeapon = 'pistol'; weaponT = 0;
   shoulderSide = 1; pendingKnife = false; endShown = false;
   for (const k in keys) keys[k] = false;
