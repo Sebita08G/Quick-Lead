@@ -717,13 +717,13 @@ let pendingKnife = false;
 let activeWeapon = 'pistol', weaponT = 0;
 let vig = 0, chSpread = 0, hitT = 0, msgT = 0, camShake = 0, hurtSndT = 0;
 let shoulderSide = 1;   // hombro SOLO al apuntar (1 = derecho, -1 = izquierdo)
-// La cámara permanece siempre en tercera persona.
+let fpMode = false; // R alterna entre primera y tercera persona.
 const MATCH_TIME = 180;                    // 3 minutos
 const match = { total: 6, teams: false, timeLeft: MATCH_TIME };
 const setup = { total: 6, teams: false };  // elecciones del menú
 let lastSec = -1;
 
-function isFP() { return false; }
+function isFP() { return fpMode; }
 function pitchClamp(v) { return isFP() ? clamp(v, -1.4, 1.4) : clamp(v, -0.6, 0.85); }
 
 const FIGHTER_INFO = [
@@ -1653,6 +1653,12 @@ document.addEventListener('keydown', (e) => {
   if (state !== 'playing') return;
   keys[e.code] = true;
   if (e.code === 'KeyF' && !e.repeat) pendingKnife = true;
+  if (e.code === 'KeyR' && !e.repeat) {
+    fpMode = !fpMode;
+    if (!fpMode) P.pitch = pitchClamp(P.pitch);
+    cam.init = false;
+    showMsg(fpMode ? 'PRIMERA PERSONA' : 'TERCERA PERSONA', 0.8);
+  }
   if (e.code === 'KeyQ' && !e.repeat && mouse.right) {
     // Apuntando: Q cambia el hombro de la cámara (para asomarse a un lado de la cobertura)
     shoulderSide = -shoulderSide;
