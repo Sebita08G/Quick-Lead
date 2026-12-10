@@ -32,7 +32,7 @@ function publicRoom(room) {
 }
 function broadcastRooms() { io.emit('roomsList',[...rooms.values()].map(publicRoom)); }
 function cleanRoom(room) {
-  if (!room.players.size) rooms.delete(room.code);
+  if (!room.players.size) { rooms.delete(room.code); broadcastRooms(); }
 }
 
 io.on('connection', socket => {
