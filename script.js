@@ -767,6 +767,17 @@ if (net.socket) {
     if (!net.isHost) startMatch(true);
     syncNetworkSlots();
   });
+  net.socket.on('remoteHit', d => {
+    const attacker=d.attackerId===net.playerId?P:net.remoteById[d.attackerId];
+    if (d.victimId===net.playerId) {
+      damagePlayer(d.head?CFG.maxHp:1,attacker||null);
+      return;
+    }
+    const victim=net.remoteById[d.victimId];
+    if (victim && victim.alive) {
+      victim.remoteApplying=true; victim.hit(!!d.head,attacker||null); victim.remoteApplying=false;
+    }
+  });
   net.socket.on('playerState', d => {
     const f=net.remoteById[d.playerId];
     if (!f || !d.state) return;
@@ -1152,6 +1163,10 @@ class Enemy {
     alertAround(this, 20);
   }
   hit(head, att) {
+    if (this.remotePlayer && !this.remoteApplying) {
+      if (net.socket && net.started && this.remoteId) net.socket.emit('hitRemote',{victimId:this.remoteId,head:!!head});
+      return false;
+    }
     if (!this.alive || this.invT > 0) return false;
     if (head) this.hp = 0; else this.hp -= 1;
     this.ch.flashT = 0.12; this.ch.hitT = 0.25; this.stun = 0.18;
