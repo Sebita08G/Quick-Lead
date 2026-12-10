@@ -757,7 +757,7 @@ if (net.socket) {
     net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...');
   });
   net.socket.on('roomState', d => {
-    net.players=d.players||[];
+    net.players=d.players||[]; if (d.maxPlayers) setup.total=d.maxPlayers; if (d.teams!==undefined) setup.teams=!!d.teams;
     if (net.roomCode) netStatus('Sala '+net.roomCode+': '+net.players.length+'/'+d.maxPlayers+' jugadores conectados.');
     syncNetworkSlots();
   });
@@ -780,6 +780,7 @@ if (net.socket) {
 function syncNetworkSlots() {
   if (!net.started || !net.players.length) return;
   net.remoteById=Object.create(null);
+  for (let i=0;i<enemies.length;i++) { enemies[i].remotePlayer=false; enemies[i].remoteId=null; enemies[i].active=i+1<match.total; }
   const sorted=net.players.slice().sort((a,b)=>a.slot-b.slot);
   for (const p of sorted) {
     if (p.playerId===net.playerId) continue;
@@ -1021,6 +1022,14 @@ class Enemy {
   constructor(idx, cfg, home) {
     this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name; this.remotePlayer = false; this.remoteId = null;
     this.ch = new Character(cfg); scene.add(this.ch.root);
+    const tagCanvas=document.createElement('canvas'); tagCanvas.width=256; tagCanvas.height=48;
+    const tagCtx=tagCanvas.getContext('2d'); tagCtx.fillStyle='rgba(5,8,20,.88)'; tagCtx.fillRect(0,0,256,48);
+    tagCtx.strokeStyle='#33f0ff'; tagCtx.lineWidth=4; tagCtx.strokeRect(2,2,252,44);
+    tagCtx.font='bold 25px Courier New'; tagCtx.textAlign='center'; tagCtx.fillStyle='#ffffff'; tagCtx.fillText(this.name,128,32);
+    this.nameTexture=new THREE.CanvasTexture(tagCanvas); this.nameTexture.minFilter=THREE.NearestFilter; this.nameTexture.magFilter=THREE.NearestFilter;
+    this.nameSprite=new THREE.Sprite(new THREE.SpriteMaterial({map:this.nameTexture,transparent:true,depthTest:false}));
+    this.nameSprite.scale.set(2.2,0.42,1); this.nameSprite.position.set(0,2.85,0); this.ch.root.add(this.nameSprite);
+    this._tagName=this.name;
     this.home = home; this.spawn = { x: home[0], z: home[1], y: home[2] || 0 };
     this.r = 0.42; this.active = true; this.team = 0; this.kills = 0; this.deaths = 0;
     this.bcolor = 0xff3a5a; this.crouch = 0;
@@ -1694,7 +1703,7 @@ function startMatch(fromServer) {
   if (setup.playMode==='online') { net.started=true; syncNetworkSlots(); }
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i];
-    f.active = i < match.total && !f.remotePlayer; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
+    f.active = i < match.total; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
     f.ch.marker.material.color.setHex(TEAM_INFO[f.team].hex);
     f.ch.marker.visible = f.active && match.teams;
     if (i === 0) f.bcolor = 0xfff060;
