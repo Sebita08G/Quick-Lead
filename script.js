@@ -794,16 +794,16 @@ function applyKillReplay(elapsed) {
   const k = b.t > a.t ? clamp((targetT - a.t) / (b.t - a.t), 0, 1) : 0;
   const mix = key => lerp(a[key], b[key], k);
   const e = killReplay.attacker;
-  e.x = mix('x'); e.y = mix('y'); e.z = mix('z'); e.yaw = a.yaw + angDiff(a.yaw, b.yaw) * k;
-  e.ch.root.position.set(e.x, e.y, e.z); e.ch.root.rotation.y = e.yaw;
+  const x = mix('x'), y = mix('y'), z = mix('z'), yaw = a.yaw + angDiff(a.yaw, b.yaw) * k;
+  e.ch.root.position.set(x, y, z); e.ch.root.rotation.y = yaw;
   e.ch.root.visible = false;
   e.ch.animate(0.016, { speed: mix('speed'), run: k < 0.5 ? a.run : b.run,
     crouch: mix('crouch'), aim: k < 0.5 ? a.aim : b.aim, pitch: mix('pitch'),
     stab: mix('stab'), dead: false });
   const pitch = mix('pitch'), cp = Math.cos(pitch);
-  const dx = Math.sin(e.yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(e.yaw) * cp;
-  const eye = e.y + 1.62 - mix('crouch') * 0.5;
-  camera.position.set(e.x + dx * 0.12, eye, e.z + dz * 0.12);
+  const dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
+  const eye = y + 1.62 - mix('crouch') * 0.5;
+  camera.position.set(x + dx * 0.12, eye, z + dz * 0.12);
   camera.lookAt(camera.position.x + dx * 20, camera.position.y + dy * 20, camera.position.z + dz * 20);
   camera.fov = 80; camera.updateProjectionMatrix();
   P.ch.root.visible = false; VM.root.visible = false;
