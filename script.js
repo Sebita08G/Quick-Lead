@@ -904,7 +904,7 @@ class Enemy {
     this.x = sp.x; this.z = sp.z; this.y = sp.y; this.vx = this.vz = this.vy = 0; this.onGround = true;
     this.yaw = rnd(-3, 3); this.hp = 3; this.alive = true; this.state = 'patrol';
     this.wp = null; this.idleT = rnd(0.2, 1.5); this.sawT = 99; this.hasLk = false;
-    this.reactT = 0; this.shootCd = 0; this.aimHead = Math.random() < 0.5; this.shotSoundT = 0; this.muzzleFxT = 0; this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = rnd(0.8, 2);
+    this.reactT = 0; this.shootCd = 0; this.aimHead = Math.random() < 0.25; this.shotSoundT = 0; this.muzzleFxT = 0; this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = rnd(0.8, 2);
     this.coverT = 0; this.coverPt = null; this.coverCd = 0; this.stateT = 0; this.stun = 0;
     this.stabT = -1; this.stabCd = 0; this.stabHit = false; this.stabTgt = null;
     this.stuckT = 0; this.chkT = 0; this.chkX = this.x; this.chkZ = this.z;
