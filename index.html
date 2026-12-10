@@ -56,6 +56,27 @@
     <h2>PARTIDA</h2>
 
     <div class="grp">
+      <div class="lbl">TIPO DE PARTIDA</div>
+      <div class="opts" id="opt-playmode">
+        <button class="opt sel" data-playmode="solo">SOLO CONTRA BOTS</button>
+        <button class="opt" data-playmode="online">MULTIJUGADOR LAN</button>
+      </div>
+      <p class="desc" id="playmode-desc">Juega contra bots controlados por la IA.</p>
+    </div>
+    <div class="grp" id="online-name-group" style="display:none">
+      <div class="lbl">TU NOMBRE</div>
+      <input id="player-name" class="net-input" maxlength="16" placeholder="Escribe tu nombre" value="Jugador">
+    </div>
+    <div class="grp" id="online-room-group" style="display:none">
+      <div class="lbl">SALA MULTIJUGADOR</div>
+      <input id="room-code" class="net-input" maxlength="6" placeholder="Código de sala">
+      <div class="opts" style="margin-top:8px">
+        <button class="opt" id="btn-create-room">CREAR SALA</button>
+        <button class="opt" id="btn-join-room">UNIRSE</button>
+      </div>
+      <p class="desc" id="network-status">Elige crear una sala o introduce el código de otra.</p>
+    </div>
+    <div class="grp">
       <div class="lbl">PERSONAJES EN EL CAMPO (TÚ INCLUIDO)</div>
       <div class="opts" id="opt-total">
         <button class="opt" data-total="4">4</button>
@@ -130,6 +151,7 @@
     document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
   }
 </script>
+<script src="/socket.io/socket.io.js"></script>
 <script src="script.js"></script>
 </body>
 </html>
