@@ -65,7 +65,7 @@ io.on('connection', socket => {
     const room=rooms.get(socket.data.room);
     if (!room || room.host!==socket.id || room.started) return;
     room.started=true;
-    io.to(room.code).emit('gameStarted',{players:publicPlayers(room)});
+    io.to(room.code).emit('gameStarted',{players:publicPlayers(room),maxPlayers:room.maxPlayers,teams:room.teams});
     roomState(room);
   });
   socket.on('hitRemote',data=>{
