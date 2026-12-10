@@ -756,7 +756,58 @@ const muzzleLight = new THREE.PointLight(0xffd070, 0, 9);
 scene.add(muzzleLight);
 const tmpV = new THREE.Vector3();
 const cam = { x: 0, y: 2, z: 20, init: false };
-let deathCam = null; // Vista del atacante durante la cámara de muerte.
+let deathCam = null;
+let deathSequenceT = 0;
+let killReplay = null;
+const KILLCAM_DEATH_TIME = 2;
+const KILLCAM_REPLAY_TIME = 5;
+
+function recordKillerFrames() {
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.active || !e.alive) continue;
+    if (!e._killcamHistory) e._killcamHistory = [];
+    const a = e.as || {};
+    e._killcamHistory.push({ t: time, x: e.x, y: e.y, z: e.z, yaw: e.yaw,
+      pitch: a.pitch || 0, speed: a.speed || 0, run: !!a.run, crouch: a.crouch || 0,
+      aim: !!a.aim, stab: a.stab === undefined ? -1 : a.stab, muzzle: e.ch.muzzleT > 0 });
+    while (e._killcamHistory.length && time - e._killcamHistory[0].t > KILLCAM_REPLAY_TIME + 0.25) e._killcamHistory.shift();
+  }
+}
+
+function makeKillReplay(att) {
+  if (!att || att === P || !att._killcamHistory || !att._killcamHistory.length) return null;
+  const end = time;
+  const frames = att._killcamHistory.filter(f => f.t >= end - KILLCAM_REPLAY_TIME - 0.12).map(f => Object.assign({}, f));
+  if (!frames.length) return null;
+  const last = frames[frames.length - 1];
+  if (end - last.t > 0.001) frames.push(Object.assign({}, last, { t: end }));
+  return { attacker: att, frames, start: frames[0].t, end, firstPerson: true };
+}
+
+function applyKillReplay(elapsed) {
+  if (!killReplay || !killReplay.frames.length) return;
+  const frames = killReplay.frames, targetT = killReplay.start + clamp(elapsed / KILLCAM_REPLAY_TIME, 0, 1) * (killReplay.end - killReplay.start);
+  let i = 0;
+  while (i < frames.length - 2 && frames[i + 1].t < targetT) i++;
+  const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
+  const k = b.t > a.t ? clamp((targetT - a.t) / (b.t - a.t), 0, 1) : 0;
+  const mix = key => lerp(a[key], b[key], k);
+  const e = killReplay.attacker;
+  e.x = mix('x'); e.y = mix('y'); e.z = mix('z'); e.yaw = a.yaw + angDiff(a.yaw, b.yaw) * k;
+  e.ch.root.position.set(e.x, e.y, e.z); e.ch.root.rotation.y = e.yaw;
+  e.ch.root.visible = false;
+  e.ch.animate(0.016, { speed: mix('speed'), run: k < 0.5 ? a.run : b.run,
+    crouch: mix('crouch'), aim: k < 0.5 ? a.aim : b.aim, pitch: mix('pitch'),
+    stab: mix('stab'), dead: false });
+  const pitch = mix('pitch'), cp = Math.cos(pitch);
+  const dx = Math.sin(e.yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(e.yaw) * cp;
+  const eye = e.y + 1.62 - mix('crouch') * 0.5;
+  camera.position.set(e.x + dx * 0.12, eye, e.z + dz * 0.12);
+  camera.lookAt(camera.position.x + dx * 20, camera.position.y + dy * 20, camera.position.z + dz * 20);
+  camera.fov = 80; camera.updateProjectionMatrix();
+  P.ch.root.visible = false; VM.root.visible = false;
+}
 
 const fighters = [];     // [P, ...bots]
 function isEnemyOf(a, b) { return a !== b && (!match.teams || a.team !== b.team); }
@@ -1201,7 +1252,9 @@ function damagePlayer(n, att) {
   P.ch.flashT = 0.12; P.ch.hitT = 0.25;
   if (time - hurtSndT > 0.25) { Snd.play('hurt', 0.8); hurtSndT = time; }
   if (P.hp <= 0) {
-    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = 5;
+    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = KILLCAM_DEATH_TIME + KILLCAM_REPLAY_TIME;
+    deathSequenceT = 0;
+    killReplay = makeKillReplay(att);
     deathCam = captureKillerView(att);
     showMsg('ELIMINADO POR ' + (att && att.name ? att.name : 'ENEMIGO'), 5, true);
     P.stabT = -1; mouse.left = mouse.right = false; P.aim = false;
@@ -1234,7 +1287,7 @@ function respawnPlayer() {
   P.hp = CFG.maxHp; P.alive = true; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0; P.stabT = -1;
   P.lastHit = -99; P.invT = 2.5;
   P.ch.revive(); P.ch.flashT = 0;
-  cam.init = false; deathCam = null; vig = 0; el.vig.style.opacity = 0;
+  cam.init = false; deathCam = null; killReplay = null; deathSequenceT = 0; vig = 0; el.vig.style.opacity = 0;
   burst(p.x, p.y + 1.0, p.z, 0x33f0ff, 16, 5, 0.14, 0.7, -2);
   showMsg('¡RENACES!', 1.2);
   updateHud(true);
@@ -1396,12 +1449,21 @@ function updateCamera(dt) {
     P.ch.root.visible = true; VM.root.visible = false;
     return;
   }
-  if (!P.alive && deathCam) {
-    camera.position.set(deathCam.x, deathCam.y, deathCam.z);
-    camera.lookAt(deathCam.x + deathCam.dx * 20, deathCam.y + deathCam.dy * 20, deathCam.z + deathCam.dz * 20);
-    camera.fov = deathCam.firstPerson ? 80 : 72; camera.updateProjectionMatrix();
-    P.ch.root.visible = false; VM.root.visible = false;
-    cam.x = deathCam.x; cam.y = deathCam.y; cam.z = deathCam.z;
+  if (!P.alive) {
+    if (deathSequenceT < KILLCAM_DEATH_TIME) {
+      // Primeros dos segundos: contemplar la caída del personaje.
+      const fall = clamp(deathSequenceT / KILLCAM_DEATH_TIME, 0, 1);
+      const px = P.x, py = P.y + 2.8 - fall * 0.7, pz = P.z + 4.2;
+      camera.position.set(px, py, pz); camera.lookAt(P.x, P.y + 0.65 - fall * 0.25, P.z);
+      camera.fov = 68; camera.updateProjectionMatrix();
+      P.ch.root.visible = true; VM.root.visible = false;
+      if (killReplay) killReplay.attacker.ch.root.visible = true;
+    } else if (killReplay) {
+      applyKillReplay(deathSequenceT - KILLCAM_DEATH_TIME);
+    } else {
+      camera.position.set(P.x, P.y + 3, P.z + 5); camera.lookAt(P.x, P.y + 1, P.z);
+      P.ch.root.visible = true; VM.root.visible = false;
+    }
     return;
   }
   const cp = Math.cos(P.pitch), sp = Math.sin(P.pitch);
@@ -1552,7 +1614,7 @@ function startMatch() {
     else f.bcolor = match.teams ? TEAM_INFO[f.team].bullet : 0xff3a5a;
   }
   // Jugador
-  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; deathCam = null; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
+  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; deathCam = null; killReplay = null; deathSequenceT = 0; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
   P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0;
   const pp = findSpawn(P);
   P.x = pp.x; P.z = pp.z; P.y = pp.y; P.yaw = P.cy = Math.atan2(-pp.x, -pp.z); P.alive = true;
@@ -1704,12 +1766,14 @@ function simulate(dt) {
   if (P.alive) updatePlayer(dt);
   else {
     P.ch.animate(dt, DEADA);
+    deathSequenceT += dt;
     P.respawnT -= dt;
     if (P.respawnT <= 0) respawnPlayer();
   }
   for (let i = 0; i < enemies.length; i++) if (enemies[i].active) enemies[i].update(dt);
   separate();
   updateBullets(dt);
+  recordKillerFrames();
   if (match.timeLeft <= 0) { match.timeLeft = 0; endMatch(); }
 }
 
