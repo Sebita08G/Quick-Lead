@@ -187,3 +187,17 @@ kbd { background: #1d2447; border: 2px solid #4a5aa0; padding: 1px 6px; font-fam
 @media (max-height: 700px) {
   .title-wrap .logo { font-size: 70px; } .title-wrap .logo span { font-size: 52px; }
 }
+
+/* ---------- Multijugador LAN ---------- */
+.net-input {
+  width: 100%; padding: 10px 12px; background: #10152b; color: #fff;
+  border: 2px solid #3a4580; font: bold 16px "Courier New", monospace;
+  letter-spacing: 1px; outline: none; pointer-events: auto;
+}
+.net-input:focus { border-color: var(--cyan); }
+#network-status { min-height: 18px; color: var(--yel); }
+.name-tag {
+  color: #fff; background: rgba(5, 8, 20, .88); border: 2px solid var(--cyan);
+  padding: 3px 7px; font: bold 12px "Courier New", monospace;
+  white-space: nowrap; text-shadow: 1px 1px #000;
+}
