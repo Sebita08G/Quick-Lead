@@ -1425,7 +1425,7 @@ const el = {
   hpFill: $('hp-fill'), hpTxt: $('hp-txt'), regen: $('regen'), en: $('en-count'), msg: $('msg'),
   slotP: $('slot-pistol'), slotK: $('slot-knife'), timer: $('timer'), board: $('board'), feed: $('feed')
 };
-const scr = { title: $('screen-title'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
+const scr = { title: $('screen-title'), mode: $('screen-mode'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
 function showScreen(name) { Object.keys(scr).forEach(k => scr[k].classList.toggle('hidden', k !== name)); }
 
 let lastHp = -1, lastKills = -1, lastGap = -1, lastAim = null, lastTimer = '', lastBoard = '', lastFeed = '', boardT = 0;
