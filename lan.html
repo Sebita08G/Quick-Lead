@@ -13,23 +13,43 @@
     <h2>MULTIJUGADOR LAN</h2>
 
     <section id="connect-panel">
-      <label for="player-name">NOMBRE DEL JUGADOR</label>
-      <input id="player-name" maxlength="18" autocomplete="nickname" placeholder="Tu nombre">
-      <div id="client-fields">
-        <label for="host-ip">IP LOCAL DEL ANFITRIÓN</label>
-        <input id="host-ip" maxlength="45" placeholder="Ej. 192.168.1.25">
-        <p class="help">Introduce la IPv4 que muestra el anfitrión en su servidor. Ambos ordenadores deben estar conectados a la misma red local.</p>
+      <div id="host-fields" hidden>
+        <p class="help">Estás creando una sala en este ordenador. Los demás jugadores deberán introducir una de tus direcciones IPv4.</p>
+        <label for="room-name">NOMBRE DE LA SALA</label>
+        <input id="room-name" maxlength="24" placeholder="Ej. Sala de Sebas">
+        <label for="room-mode">MODO DE JUEGO</label>
+        <select id="room-mode">
+          <option value="solo">TODOS CONTRA TODOS</option>
+          <option value="teams">POR EQUIPOS (ALFA / OMEGA)</option>
+        </select>
+        <label for="player-name">NOMBRE DEL ANFITRIÓN</label>
+        <input id="player-name" maxlength="18" autocomplete="nickname" placeholder="Tu nombre">
+        <button id="connect-button">CREAR SALA</button>
       </div>
-      <p id="error" class="error" role="alert"></p>
-      <button id="connect-button">CONECTAR</button>
+
+      <div id="client-fields">
+        <label for="player-name-client">NOMBRE DEL JUGADOR</label>
+        <input id="player-name-client" maxlength="18" autocomplete="nickname" placeholder="Tu nombre">
+        <label for="host-ip">IP LOCAL DEL ANFITRIÓN</label>
+        <input id="host-ip" maxlength="15" placeholder="Ej. 192.168.1.25">
+        <p class="help">Introduce la IPv4 del anfitrión. Ambos ordenadores deben estar conectados a la misma red local.</p>
+        <p id="error" class="error" role="alert"></p>
+        <button id="connect-button-client">BUSCAR SALA</button>
+      </div>
     </section>
 
     <section id="lobby-panel" hidden>
       <div class="status"><span class="dot"></span><span id="status-text">Conectando...</span></div>
-      <p id="server-address" class="address"></p>
+      <h3>SALA ENCONTRADA</h3>
+      <div id="room-card" class="room-card">
+        <strong id="room-title">Sala</strong>
+        <span id="room-address" class="address"></span>
+        <span id="room-mode-label"></span>
+        <span id="room-player-count"></span>
+      </div>
       <h3>JUGADORES <span id="player-count">0/10</span></h3>
       <ul id="player-list"></ul>
-      <p id="lobby-note" class="help">La conexión con el servidor está activa. La sincronización del combate se incorporará en la siguiente fase.</p>
+      <p id="lobby-note" class="help">La sala está abierta. La sincronización del combate 3D se incorporará en una fase posterior.</p>
     </section>
   </main>
 
