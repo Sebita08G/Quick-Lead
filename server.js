@@ -157,4 +157,7 @@ server.listen(PORT, '0.0.0.0', () => {
   if (!ips.length) console.log('No se detectaron direcciones IPv4 locales.');
   for (const item of ips) console.log('  ' + item.name + ': http://' + item.address + ':' + PORT + '/lan.html');
   console.log('\nMantén esta ventana abierta mientras se juega.\n');
+  if (process.platform === 'win32') {
+    exec('start "" "http://localhost:' + PORT + '/lan.html?role=host"');
+  }
 });
