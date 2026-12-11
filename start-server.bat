@@ -21,6 +21,5 @@ if not exist "node_modules\socket.io" (
   )
 )
 
-start "" http://localhost:3000/lan.html?role=host
 call npm start
 pause
