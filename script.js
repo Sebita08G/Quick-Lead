@@ -1425,7 +1425,7 @@ const el = {
   hpFill: $('hp-fill'), hpTxt: $('hp-txt'), regen: $('regen'), en: $('en-count'), msg: $('msg'),
   slotP: $('slot-pistol'), slotK: $('slot-knife'), timer: $('timer'), board: $('board'), feed: $('feed')
 };
-const scr = { title: $('screen-title'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
+const scr = { title: $('screen-title'), mode: $('screen-mode'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
 function showScreen(name) { Object.keys(scr).forEach(k => scr[k].classList.toggle('hidden', k !== name)); }
 
 let lastHp = -1, lastKills = -1, lastGap = -1, lastAim = null, lastTimer = '', lastBoard = '', lastFeed = '', boardT = 0;
@@ -1610,7 +1610,10 @@ function wireUI() {
   document.querySelectorAll('#opt-total .opt').forEach(b => b.addEventListener('click', () => { setup.total = +b.dataset.total; markSel(); applyPreview(); }));
   document.querySelectorAll('#opt-mode .opt').forEach(b => b.addEventListener('click', () => { setup.teams = b.dataset.teams === '1'; markSel(); applyPreview(); }));
   markSel();
-  $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
+  $('btn-title-play').addEventListener('click', () => { Snd.init(); showScreen('mode'); });
+  $('btn-singleplayer').addEventListener('click', goSetup);
+  $('btn-multiplayer').addEventListener('click', () => { location.href = 'lan.html'; });
+  $('btn-mode-back').addEventListener('click', goTitle);
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', startMatch);
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });

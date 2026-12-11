@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>QUICK LEAD - MULTIJUGADOR LAN</title>
+  <link rel="stylesheet" href="lan.css">
+</head>
+<body>
+  <main class="panel">
+    <a class="back" href="index.html">← VOLVER A QUICK LEAD</a>
+    <h1>QUICK<span>LEAD</span></h1>
+    <h2>MULTIJUGADOR LAN</h2>
+
+    <section id="connect-panel">
+      <label for="player-name">NOMBRE DEL JUGADOR</label>
+      <input id="player-name" maxlength="18" autocomplete="nickname" placeholder="Tu nombre">
+      <div id="client-fields">
+        <label for="host-ip">IP LOCAL DEL ANFITRIÓN</label>
+        <input id="host-ip" maxlength="45" placeholder="Ej. 192.168.1.25">
+        <p class="help">Introduce la IPv4 que muestra el anfitrión en su servidor. Ambos ordenadores deben estar conectados a la misma red local.</p>
+      </div>
+      <p id="error" class="error" role="alert"></p>
+      <button id="connect-button">CONECTAR</button>
+    </section>
+
+    <section id="lobby-panel" hidden>
+      <div class="status"><span class="dot"></span><span id="status-text">Conectando...</span></div>
+      <p id="server-address" class="address"></p>
+      <h3>JUGADORES <span id="player-count">0/10</span></h3>
+      <ul id="player-list"></ul>
+      <p id="lobby-note" class="help">La conexión con el servidor está activa. La sincronización del combate se incorporará en la siguiente fase.</p>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="lan.js"></script>
+</body>
+</html>
