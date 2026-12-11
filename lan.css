@@ -14,11 +14,11 @@ h1 { margin: 24px 0 0; text-align: center; font-size: 48px; letter-spacing: 5px;
 h1 span { color: var(--cyan); }
 h2 { text-align: center; color: var(--yellow); letter-spacing: 3px; margin: 12px 0 30px; }
 label { display: block; margin: 18px 0 8px; color: var(--cyan); font-size: 13px; letter-spacing: 1px; }
-input {
+input, select {
   width: 100%; padding: 13px; color: #fff; background: #111a35;
   border: 2px solid #53618e; font: inherit; font-size: 16px; outline: none;
 }
-input:focus { border-color: var(--cyan); }
+input:focus, select:focus { border-color: var(--cyan); }
 .help { color: #aab8df; font-size: 12px; line-height: 1.6; }
 button {
   width: 100%; margin-top: 20px; padding: 14px; cursor: pointer;
@@ -26,11 +26,14 @@ button {
   color: #080b18; font: bold 18px "Courier New", monospace; letter-spacing: 3px;
 }
 button:hover { background: #fff1a8; }
+button:disabled { opacity: .65; cursor: wait; }
 .error { min-height: 18px; color: #ff7777; font-size: 13px; }
 .status { display: flex; align-items: center; gap: 10px; color: #3dff7a; font-weight: bold; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: #3dff7a; box-shadow: 0 0 12px #3dff7a; }
 .address { color: var(--cyan); overflow-wrap: anywhere; font-size: 13px; }
 h3 { margin-top: 30px; display: flex; justify-content: space-between; color: var(--yellow); letter-spacing: 2px; }
+.room-card { display: grid; gap: 9px; padding: 16px; background: #151d39; border: 2px solid var(--cyan); }
+.room-card strong { color: var(--yellow); font-size: 18px; }
 ul { list-style: none; padding: 0; }
 li { padding: 12px; margin: 7px 0; background: #151d39; border-left: 4px solid var(--cyan); }
 li.host::after { content: "ANFITRIÓN"; float: right; color: var(--yellow); font-size: 11px; }
