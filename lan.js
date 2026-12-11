@@ -83,7 +83,12 @@
       document.getElementById('player-count').textContent = data.players.length + '/' + data.maxPlayers;
     });
 
-    socket.on('lobby:error', message => showError(message));
+    socket.on('lobby:error', message => {
+      connectPanel.hidden = false;
+      lobbyPanel.hidden = true;
+      connectButton.disabled = false;
+      showError(message);
+    });
     socket.on('lobby:closed', message => {
       document.getElementById('status-text').textContent = message;
       document.querySelector('.dot').style.background = '#ff5555';
