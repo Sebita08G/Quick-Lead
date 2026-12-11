@@ -1,28 +1,25 @@
-# Quick Lead - Multijugador LAN (base de conexión)
+# Quick Lead - Multijugador LAN
 
-## Requisitos
+## Crear una sala
 
-- **Anfitrión:** Windows, Node.js LTS instalado y permiso del Firewall de Windows para conexiones entrantes al puerto TCP 3000.
-- **Clientes:** navegador moderno; no necesitan Node.js.
-- Todos los ordenadores deben estar en la misma red local y el router no debe tener activado el aislamiento entre clientes Wi-Fi.
+1. En el ordenador anfitrión, instala Node.js LTS y descomprime el proyecto.
+2. Ejecuta `start-server.bat`. El servidor se inicia en el puerto TCP 3000 y abre la pantalla de creación.
+3. Escribe el nombre de la sala, el nombre del anfitrión y selecciona el modo: todos contra todos o por equipos.
+4. Pulsa **CREAR SALA** y deja abierta la consola mientras dure la sesión.
+5. Comparte con los demás jugadores la IPv4 local que aparece en la consola.
 
-## Iniciar el servidor
+El Firewall de Windows debe permitir conexiones entrantes de Node.js por el puerto 3000.
 
-1. En el ordenador anfitrión, descomprime el proyecto.
-2. Haz doble clic en `start-server.bat`.
-3. La primera vez se instalará Socket.IO con `npm install`.
-4. Se abrirá la página de creación de sala en el navegador.
-5. La consola mostrará las direcciones IPv4 detectadas. Comparte con los clientes la IPv4 de la red que estáis usando, no la dirección pública.
-6. Mantén abierta la ventana de consola durante toda la sesión.
+## Unirse a una sala
 
-## Unirse
+1. Abre Quick Lead y selecciona Multijugador.
+2. Escribe tu nombre y la IPv4 del anfitrión.
+3. Pulsa **BUSCAR SALA**. Si existe una sala abierta en esa dirección, se mostrará su nombre, IP, modo y jugadores conectados.
 
-1. El cliente abre `lan.html` desde la web de Quick Lead o desde su copia del proyecto.
-2. Introduce su nombre y la IPv4 del anfitrión.
-3. Quick Lead lo redirige a `http://IP-DEL-ANFITRION:3000/lan.html` y se incorpora a la lista de jugadores.
+## Cómo funciona la búsqueda
 
-## Estado de esta implementación
+Esta versión funciona únicamente dentro de la misma red local. No existe un listado global automático: cada jugador consulta una sala introduciendo la IP del anfitrión. El navegador no puede descubrir por sí solo todos los equipos de la red.
 
-Esta primera fase implementa el servidor LAN local, la entrada por IP, la conexión Socket.IO y la lista de jugadores conectados. **Todavía no sincroniza la partida 3D**: movimiento, disparos, impactos, vidas, bots, marcador y temporizador siguen siendo locales. Esa integración es una fase posterior y no debe confundirse con una partida multijugador terminada.
+## Estado
 
-El modo individual original permanece separado y sin cambios en su lógica.
+Esta fase incorpora creación de salas, selección del modo, consulta por IP y visualización de los datos de la sala y sus jugadores. **Todavía no sincroniza la partida 3D**: movimiento, disparos, impactos, vidas, bots, marcador y temporizador siguen siendo locales. La integración del combate online será una fase posterior.
