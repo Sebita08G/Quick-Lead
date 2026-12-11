@@ -4,6 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { exec } = require('child_process');
 const { Server } = require('socket.io');
 
 const ROOT = __dirname;
@@ -69,8 +70,12 @@ const server = http.createServer((req, res) => {
 });
 
 const io = new Server(server, {
-  cors: { origin: true, methods: ['GET', 'POST'] },
-  maxHttpBufferSize: 1e5
+  maxHttpBufferSize: 1e5,
+  allowRequest: (req, callback) => {
+    const origin = req.headers.origin;
+    const expected = 'http://' + req.headers.host;
+    callback(null, !origin || origin === expected);
+  }
 });
 
 io.use((socket, next) => {
@@ -133,6 +138,10 @@ io.on('connection', socket => {
     if (hostId === socket.id) {
       hostId = null;
       io.to(ROOM).emit('lobby:closed', 'El anfitrión ha cerrado el servidor.');
+      for (const id of Array.from(players.keys())) {
+        const peer = io.sockets.sockets.get(id);
+        if (peer && id !== socket.id) peer.disconnect(true);
+      }
       players.clear();
     }
     sendLobby();
