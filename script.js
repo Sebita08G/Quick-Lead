@@ -335,23 +335,6 @@ function buildLevel() {
 }
 buildLevel();
 
-function setNameTag(character, name) {
-  if (!character.nameSprite) {
-    const canvas=document.createElement('canvas'); canvas.width=256; canvas.height=48;
-    const texture=new THREE.CanvasTexture(canvas); texture.minFilter=THREE.NearestFilter; texture.magFilter=THREE.NearestFilter;
-    const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true,depthTest:false}));
-    sprite.scale.set(2.2,0.42,1); sprite.position.set(0,2.85,0); character.root.add(sprite);
-    character.nameTexture=texture; character.nameSprite=sprite; character._tagName='';
-  }
-  name=String(name||'Jugador').slice(0,16);
-  if (character._tagName===name) return;
-  const canvas=character.nameTexture.image, ctx=canvas.getContext('2d');
-  ctx.clearRect(0,0,256,48); ctx.fillStyle='rgba(5,8,20,.88)'; ctx.fillRect(0,0,256,48);
-  ctx.strokeStyle='#33f0ff'; ctx.lineWidth=4; ctx.strokeRect(2,2,252,44);
-  ctx.font='bold 25px Courier New'; ctx.textAlign='center'; ctx.fillStyle='#ffffff'; ctx.fillText(name,128,32);
-  character.nameTexture.needsUpdate=true; character._tagName=name;
-}
-
 /* -------------------------------------------------- GEOMETRÍA / COLISIONES */
 function segBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1) {
   let tmin = 0, tmax = 1, a, b, t;
@@ -737,137 +720,8 @@ let shoulderSide = 1;   // hombro SOLO al apuntar (1 = derecho, -1 = izquierdo)
 let fpMode = false; // R alterna entre primera y tercera persona.
 const MATCH_TIME = 180;                    // 3 minutos
 const match = { total: 6, teams: false, timeLeft: MATCH_TIME };
-const setup = { total: 6, teams: false, playMode: 'solo' };  // elecciones del menú
+const setup = { total: 6, teams: false };  // elecciones del menú
 let lastSec = -1;
-
-// Red LAN: el servidor coordina salas y retransmite estados de jugadores.
-const net = {
-  socket: typeof io === 'function' ? io() : null,
-  connected: false, roomCode: '', isHost: false, playerId: '',
-  slot: 0, players: [], started: false, remoteById: Object.create(null),
-  lastSend: 0, error: ''
-};
-function netStatus(message) { const n = $('network-status'); if (n) n.textContent = message; }
-function refreshNetworkStartButton() {
-  const b=$('btn-start'); if (!b) return;
-  b.textContent=setup.playMode==='online'?(net.isHost?'COMENZAR PARTIDA':'ESPERANDO ANFITRIÓN'):'COMENZAR';
-  b.disabled=setup.playMode==='online'&&!net.isHost;
-}
-function netCreateRoom() {
-  if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
-  const name = ($('player-name').value || '').trim().slice(0,16);
-  if (!name) return netStatus('Escribe un nombre antes de crear la sala.');
-  net.socket.emit('createRoom', { name, maxPlayers: setup.total, teams: setup.teams });
-}
-function netJoinRoom(codeOverride) {
-  if (!net.socket || !net.connected) return netStatus('No se pudo conectar con el servidor Node.js.');
-  const name = ($('player-name').value || '').trim().slice(0,16);
-  const code = String(codeOverride || $('room-code').value || '').trim().toUpperCase();
-  if (!name || !code) return netStatus('Escribe tu nombre y selecciona una sala.');
-  net.socket.emit('joinRoom', { name, code });
-}
-function refreshRoomList() {
-  if (!net.socket || !net.connected) return netStatus('No estás conectado al servidor del anfitrión.');
-  net.socket.emit('listRooms');
-  netStatus('Buscando salas disponibles en este servidor...');
-}
-function renderRoomList(rooms) {
-  const box=$('rooms-list'); if (!box) return;
-  if (!rooms || !rooms.length) { box.innerHTML='<p class="desc">No hay salas disponibles. Puedes crear una nueva.</p>'; return; }
-  box.innerHTML=rooms.map(r=>{
-    const code=String(r.code||'').replace(/[^A-Z0-9]/g,'');
-    const host=String(r.hostName||'Anfitrión').replace(/[&<>"']/g,'');
-    const status=r.started?'EN CURSO':'ESPERANDO';
-    const disabled=r.started || r.players>=r.maxPlayers;
-    return '<div class="room-entry"><div><b>'+code+'</b><small>'+host+' · '+r.players+'/'+r.maxPlayers+' · '+status+'</small></div><button class="opt room-join" data-code="'+code+'" '+(disabled?'disabled':'')+'>'+(r.started?'EN CURSO':r.players>=r.maxPlayers?'LLENA':'UNIRSE')+'</button></div>';
-  }).join('');
-}
-if (net.socket) {
-  net.socket.on('connect', () => { net.connected = true; if (setup.playMode === 'online') { netStatus('Conectado al servidor del anfitrión.'); refreshRoomList(); } });
-  net.socket.on('disconnect', () => { net.connected = false; netStatus('Conexión perdida.'); renderRoomList([]); });
-  net.socket.on('roomsList', renderRoomList);
-  net.socket.on('roomCreated', d => {
-    net.roomCode=d.code; net.isHost=true; net.playerId=d.playerId; net.slot=0;
-    net.players=d.players||[]; netStatus('Sala '+d.code+' creada. Comparte el código con tus amigos. Pulsa COMENZAR cuando estén listos.');
-    $('room-code').value=d.code; refreshNetworkStartButton();
-  });
-  net.socket.on('roomJoined', d => {
-    net.roomCode=d.code; net.isHost=false; net.playerId=d.playerId; net.slot=d.slot;
-    net.players=d.players||[]; netStatus('Te has unido a '+d.code+'. Esperando al anfitrión...'); refreshNetworkStartButton();
-  });
-  net.socket.on('roomState', d => {
-    net.players=d.players||[];
-    if (d.maxPlayers) setup.total=d.maxPlayers;
-    if (d.teams!==undefined) setup.teams=!!d.teams;
-    if (net.roomCode) netStatus('Sala '+net.roomCode+': '+net.players.length+'/'+d.maxPlayers+' jugadores conectados.');
-    // Respaldo: si por cualquier motivo no se procesó gameStarted, el estado
-    // autoritativo de la sala también permite entrar a la partida.
-    if (d.started && setup.playMode==='online') enterOnlineMatch(d);
-    else syncNetworkSlots();
-  });
-  net.socket.on('networkError', m => netStatus(m));
-  net.socket.on('gameStarted', d => enterOnlineMatch(d));
-  net.socket.on('remoteHit', d => {
-    const attacker=d.attackerId===net.playerId?P:net.remoteById[d.attackerId];
-    if (d.victimId===net.playerId) {
-      damagePlayer(d.head?CFG.maxHp:1,attacker||null);
-      return;
-    }
-    const victim=net.remoteById[d.victimId];
-    if (victim && victim.alive) {
-      victim.remoteApplying=true; victim.hit(!!d.head,attacker||null); victim.remoteApplying=false;
-    }
-  });
-  net.socket.on('playerState', d => {
-    const f=net.remoteById[d.playerId];
-    if (!f || !d.state) return;
-    const s=d.state;
-    f.x=s.x; f.y=s.y; f.z=s.z; f.yaw=s.yaw; f.hp=s.hp; f.alive=s.alive;
-    f.ch.root.visible=f.alive; f.ch.root.position.set(f.x,f.y,f.z); f.ch.root.rotation.y=f.yaw;
-    f.as.speed=s.speed||0; f.as.run=!!s.run; f.as.crouch=s.crouch||0; f.as.aim=!!s.aim; f.as.pitch=s.pitch||0; f.as.stab=s.stab===undefined?-1:s.stab;
-    f.name=s.name||f.name; setNameTag(f.ch,f.name);
-  });
-}
-function enterOnlineMatch(data) {
-  if (data && Array.isArray(data.players)) net.players=data.players;
-  if (data && data.maxPlayers) setup.total=data.maxPlayers;
-  if (data && data.teams!==undefined) setup.teams=!!data.teams;
-  net.started=true;
-  // Evita reiniciar la partida si llegan gameStarted y roomState.started.
-  if (state!=='playing') startMatch(true);
-  syncNetworkSlots();
-}
-function syncNetworkSlots() {
-  if (!net.started || !net.players.length) return;
-  net.remoteById=Object.create(null);
-  const remotePlayers=net.players
-    .filter(p=>p.playerId!==net.playerId)
-    .sort((a,b)=>a.slot-b.slot);
-  // P siempre representa al jugador local, sea cual sea su slot en el servidor.
-  // Los demás jugadores se asignan consecutivamente a los personajes Enemy.
-  for (let i=0;i<enemies.length;i++) {
-    const f=enemies[i], p=remotePlayers[i];
-    f.remotePlayer=!!p;
-    f.remoteId=p?p.playerId:null;
-    f.active=i<match.total-1;
-    if (p && i<match.total-1) {
-      f.name=p.name||'Jugador';
-      f.alive=true;
-      f.ch.root.visible=true;
-      setNameTag(f.ch,f.name);
-      net.remoteById[p.playerId]=f;
-    } else if (!p) {
-      f.ch.root.visible=f.active;
-    }
-  }
-}
-function sendNetworkState() {
-  if (setup.playMode!=='online' || !net.started || !net.socket || state!=='playing') return;
-  const now=performance.now(); if (now-net.lastSend<50) return; net.lastSend=now;
-  net.socket.emit('playerState',{state:{x:P.x,y:P.y,z:P.z,yaw:P.yaw,hp:P.hp,alive:P.alive,
-    speed:Math.hypot(P.vx,P.vz),run:!!keys.KeyC,crouch:P.crouch,aim:P.aim,pitch:P.pitch,stab:P.stabT>=0?P.stabT/0.32:-1}});
-}
-
 
 function isFP() { return fpMode; }
 function pitchClamp(v) { return isFP() ? clamp(v, -1.4, 1.4) : clamp(v, -0.6, 0.85); }
@@ -902,58 +756,6 @@ const muzzleLight = new THREE.PointLight(0xffd070, 0, 9);
 scene.add(muzzleLight);
 const tmpV = new THREE.Vector3();
 const cam = { x: 0, y: 2, z: 20, init: false };
-let deathCam = null;
-let deathSequenceT = 0;
-let killReplay = null;
-const KILLCAM_DEATH_TIME = 2;
-const KILLCAM_REPLAY_TIME = 5;
-
-function recordKillerFrames() {
-  for (let i = 0; i < enemies.length; i++) {
-    const e = enemies[i];
-    if (!e.active || !e.alive) continue;
-    if (!e._killcamHistory) e._killcamHistory = [];
-    const a = e.as || {};
-    e._killcamHistory.push({ t: time, x: e.x, y: e.y, z: e.z, yaw: e.yaw,
-      pitch: a.pitch || 0, speed: a.speed || 0, run: !!a.run, crouch: a.crouch || 0,
-      aim: !!a.aim, stab: a.stab === undefined ? -1 : a.stab, muzzle: e.ch.muzzleT > 0 });
-    while (e._killcamHistory.length && time - e._killcamHistory[0].t > KILLCAM_REPLAY_TIME + 0.25) e._killcamHistory.shift();
-  }
-}
-
-function makeKillReplay(att) {
-  if (!att || att === P || !att._killcamHistory || !att._killcamHistory.length) return null;
-  const end = time;
-  const frames = att._killcamHistory.filter(f => f.t >= end - KILLCAM_REPLAY_TIME - 0.12).map(f => Object.assign({}, f));
-  if (!frames.length) return null;
-  const last = frames[frames.length - 1];
-  if (end - last.t > 0.001) frames.push(Object.assign({}, last, { t: end }));
-  return { attacker: att, frames, start: frames[0].t, end, firstPerson: true };
-}
-
-function applyKillReplay(elapsed) {
-  if (!killReplay || !killReplay.frames.length) return;
-  const frames = killReplay.frames, targetT = killReplay.start + clamp(elapsed / KILLCAM_REPLAY_TIME, 0, 1) * (killReplay.end - killReplay.start);
-  let i = 0;
-  while (i < frames.length - 2 && frames[i + 1].t < targetT) i++;
-  const a = frames[i], b = frames[Math.min(i + 1, frames.length - 1)];
-  const k = b.t > a.t ? clamp((targetT - a.t) / (b.t - a.t), 0, 1) : 0;
-  const mix = key => lerp(a[key], b[key], k);
-  const e = killReplay.attacker;
-  const x = mix('x'), y = mix('y'), z = mix('z'), yaw = a.yaw + angDiff(a.yaw, b.yaw) * k;
-  e.ch.root.position.set(x, y, z); e.ch.root.rotation.y = yaw;
-  e.ch.root.visible = false;
-  e.ch.animate(0.016, { speed: mix('speed'), run: k < 0.5 ? a.run : b.run,
-    crouch: mix('crouch'), aim: k < 0.5 ? a.aim : b.aim, pitch: mix('pitch'),
-    stab: mix('stab'), dead: false });
-  const pitch = mix('pitch'), cp = Math.cos(pitch);
-  const dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
-  const eye = y + 1.62 - mix('crouch') * 0.5;
-  camera.position.set(x + dx * 0.12, eye, z + dz * 0.12);
-  camera.lookAt(camera.position.x + dx * 20, camera.position.y + dy * 20, camera.position.z + dz * 20);
-  camera.fov = 80; camera.updateProjectionMatrix();
-  P.ch.root.visible = false; VM.root.visible = false;
-}
 
 const fighters = [];     // [P, ...bots]
 function isEnemyOf(a, b) { return a !== b && (!match.teams || a.team !== b.team); }
@@ -1088,9 +890,8 @@ function findSpawn(f) {
 /* ---------------------------------------------------------------- BOTS */
 class Enemy {
   constructor(idx, cfg, home) {
-    this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name; this.remotePlayer = false; this.remoteId = null;
+    this.idx = idx; this.id = idx + 1; this.name = FIGHTER_INFO[this.id].name;
     this.ch = new Character(cfg); scene.add(this.ch.root);
-    setNameTag(this.ch,this.name);
     this.home = home; this.spawn = { x: home[0], z: home[1], y: home[2] || 0 };
     this.r = 0.42; this.active = true; this.team = 0; this.kills = 0; this.deaths = 0;
     this.bcolor = 0xff3a5a; this.crouch = 0;
@@ -1213,10 +1014,6 @@ class Enemy {
     alertAround(this, 20);
   }
   hit(head, att) {
-    if (this.remotePlayer && !this.remoteApplying) {
-      if (net.socket && net.started && this.remoteId) net.socket.emit('hitRemote',{victimId:this.remoteId,head:!!head});
-      return false;
-    }
     if (!this.alive || this.invT > 0) return false;
     if (head) this.hp = 0; else this.hp -= 1;
     this.ch.flashT = 0.12; this.ch.hitT = 0.25; this.stun = 0.18;
@@ -1250,14 +1047,10 @@ class Enemy {
 
   update(dt) {
     const ch = this.ch, as = this.as;
-    if (this.remotePlayer) {
-      ch.root.visible=this.alive; ch.root.position.set(this.x,this.y,this.z); ch.root.rotation.y=this.yaw;
-      ch.animate(dt, as); return;
-    }
     if (!this.alive) {
       ch.animate(dt, DEADA); this.sync();
       this.deadT += dt;
-      if (this.deadT > 5) this.respawn();
+      if (this.deadT > CFG.enemyRespawn) this.respawn();
       return;
     }
     this.coverCd -= dt; this.stabCd -= dt; this.shootCd -= dt; this.reactT -= dt; this.stun -= dt;
@@ -1407,32 +1200,13 @@ function damagePlayer(n, att) {
   P.ch.flashT = 0.12; P.ch.hitT = 0.25;
   if (time - hurtSndT > 0.25) { Snd.play('hurt', 0.8); hurtSndT = time; }
   if (P.hp <= 0) {
-    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = KILLCAM_DEATH_TIME + KILLCAM_REPLAY_TIME;
-    deathSequenceT = 0;
-    killReplay = makeKillReplay(att);
-    deathCam = captureKillerView(att);
-    showMsg('ELIMINADO POR ' + (att && att.name ? att.name : 'ENEMIGO'), 5, true);
+    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = 2.2;
     P.stabT = -1; mouse.left = mouse.right = false; P.aim = false;
     P.ch.marker.visible = false;
     Snd.play('death');
     showMsg('HAS CAÍDO', 1.8, true);
     creditKill(att, P, false);
   }
-}
-
-function captureKillerView(att) {
-  if (!att || !att.alive) return null;
-  const yaw = att.yaw || 0;
-  const pitch = att === P ? P.pitch : (att.aimHead ? 0.18 : -0.08);
-  const firstPerson = att === P ? fpMode : true; // Bots: primera persona por defecto.
-  const cp = Math.cos(pitch), dx = Math.sin(yaw) * cp, dy = Math.sin(pitch), dz = Math.cos(yaw) * cp;
-  if (firstPerson) {
-    const eye = att === P ? 1.62 - P.crouch * 0.5 : 1.62;
-    return { x: att.x + dx * 0.12, y: att.y + eye, z: att.z + dz * 0.12, dx, dy, dz, firstPerson };
-  }
-  const rx = -Math.cos(yaw), rz = Math.sin(yaw);
-  const x = att.x + rx * 0.9 - dx * 4.3, y = att.y + 1.85 - dy * 4.3, z = att.z + rz * 0.9 - dz * 4.3;
-  return { x, y, z, dx, dy, dz, firstPerson };
 }
 
 function respawnPlayer() {
@@ -1442,7 +1216,7 @@ function respawnPlayer() {
   P.hp = CFG.maxHp; P.alive = true; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0; P.stabT = -1;
   P.lastHit = -99; P.invT = 2.5;
   P.ch.revive(); P.ch.flashT = 0;
-  cam.init = false; deathCam = null; killReplay = null; deathSequenceT = 0; vig = 0; el.vig.style.opacity = 0;
+  cam.init = false; vig = 0; el.vig.style.opacity = 0;
   burst(p.x, p.y + 1.0, p.z, 0x33f0ff, 16, 5, 0.14, 0.7, -2);
   showMsg('¡RENACES!', 1.2);
   updateHud(true);
@@ -1604,23 +1378,6 @@ function updateCamera(dt) {
     P.ch.root.visible = true; VM.root.visible = false;
     return;
   }
-  if (!P.alive) {
-    if (deathSequenceT < KILLCAM_DEATH_TIME) {
-      // Primeros dos segundos: contemplar la caída del personaje.
-      const fall = clamp(deathSequenceT / KILLCAM_DEATH_TIME, 0, 1);
-      const px = P.x, py = P.y + 2.8 - fall * 0.7, pz = P.z + 4.2;
-      camera.position.set(px, py, pz); camera.lookAt(P.x, P.y + 0.65 - fall * 0.25, P.z);
-      camera.fov = 68; camera.updateProjectionMatrix();
-      P.ch.root.visible = true; VM.root.visible = false;
-      if (killReplay) killReplay.attacker.ch.root.visible = true;
-    } else if (killReplay) {
-      applyKillReplay(deathSequenceT - KILLCAM_DEATH_TIME);
-    } else {
-      camera.position.set(P.x, P.y + 3, P.z + 5); camera.lookAt(P.x, P.y + 1, P.z);
-      P.ch.root.visible = true; VM.root.visible = false;
-    }
-    return;
-  }
   const cp = Math.cos(P.pitch), sp = Math.sin(P.pitch);
   const dx = Math.sin(P.yaw) * cp, dy = sp, dz = Math.cos(P.yaw) * cp;
   const rx = -Math.cos(P.yaw), rz = Math.sin(P.yaw);
@@ -1757,15 +1514,9 @@ function applyPreview() {
   match.teams = setup.teams; match.timeLeft = MATCH_TIME;
 }
 
-function startMatch(fromServer) {
-  if (setup.playMode==='online' && !fromServer) {
-    if (!net.roomCode || !net.isHost) { netStatus('Crea una sala primero. Los invitados esperan al anfitrión.'); return; }
-    net.socket.emit('startGame');
-    return;
-  }
+function startMatch() {
   Snd.init();
   match.total = setup.total; match.teams = setup.teams; match.timeLeft = MATCH_TIME; lastSec = -1;
-  if (setup.playMode==='online') { net.started=true; syncNetworkSlots(); }
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i];
     f.active = i < match.total; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
@@ -1775,21 +1526,21 @@ function startMatch(fromServer) {
     else f.bcolor = match.teams ? TEAM_INFO[f.team].bullet : 0xff3a5a;
   }
   // Jugador
-  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; deathCam = null; killReplay = null; deathSequenceT = 0; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
-  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0; setNameTag(P.ch,($('player-name')?.value||'Jugador').trim()||'Jugador');
+  P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
+  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0;
   const pp = findSpawn(P);
   P.x = pp.x; P.z = pp.z; P.y = pp.y; P.yaw = P.cy = Math.atan2(-pp.x, -pp.z); P.alive = true;
   P.ch.root.position.set(P.x, P.y, P.z); P.ch.root.rotation.y = P.cy;
   // Bots
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
-    if (!e.active || e.remotePlayer) { if (!e.remotePlayer) e.alive = false; continue; }
+    if (!e.active) { e.alive = false; continue; }
     const p = findSpawn(e);
     e.spawn = { x: p.x, z: p.z, y: p.y }; e.reset();
   }
   bullets.forEach(b => { b.active = false; b.m.visible = false; });
   particles.forEach(p => { p.on = false; p.m.visible = false; });
-  feedItems.length = 0; lastFeed = ''; lastBoard = ''; deathCam = null;
+  feedItems.length = 0; lastFeed = ''; lastBoard = '';
   vig = 0; camShake = 0; cam.init = false; activeWeapon = 'pistol'; weaponT = 0;
   shoulderSide = 1; pendingKnife = false; endShown = false;
   for (const k in keys) keys[k] = false;
@@ -1852,8 +1603,6 @@ function wireUI() {
   const markSel = () => {
     document.querySelectorAll('#opt-total .opt').forEach(b => b.classList.toggle('sel', +b.dataset.total === setup.total));
     document.querySelectorAll('#opt-mode .opt').forEach(b => b.classList.toggle('sel', (b.dataset.teams === '1') === setup.teams));
-    $('btn-start').textContent = setup.playMode==='online' ? (net.isHost ? 'COMENZAR PARTIDA' : 'ESPERANDO ANFITRIÓN') : 'COMENZAR';
-    $('btn-start').disabled = setup.playMode==='online' && !net.isHost;
     $('mode-desc').textContent = setup.teams
       ? 'Dos equipos (ALFA y OMEGA) con el mismo número de jugadores. Siempre hay fuego amigo y matar a un compañero no suma. Tú juegas en ALFA.'
       : 'Todos contra todos: cada jugador va por su cuenta y gana quien consiga más kills.';
@@ -1864,20 +1613,6 @@ function wireUI() {
   $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', startMatch);
-  document.querySelectorAll('#opt-playmode .opt').forEach(b=>b.addEventListener('click',()=>{
-    setup.playMode=b.dataset.playmode;
-    if (setup.playMode==='solo') { net.started=false; net.roomCode=''; net.isHost=false; net.remoteById=Object.create(null); enemies.forEach(e=>{e.remotePlayer=false;e.remoteId=null;}); }
-    document.querySelectorAll('#opt-playmode .opt').forEach(x=>x.classList.toggle('sel',x===b));
-    $('online-name-group').style.display=setup.playMode==='online'?'':'none';
-    $('online-room-group').style.display=setup.playMode==='online'?'':'none';
-    $('playmode-desc').textContent=setup.playMode==='online'?'Crea una sala LAN o únete con su código. Los espacios libres serán bots.':'Juega contra bots controlados por la IA.';
-    if(setup.playMode==='online') netStatus(net.connected?'Conectado al servidor.':'Conectando con el servidor...');
-    refreshNetworkStartButton();
-  }));
-  $('btn-create-room').addEventListener('click',netCreateRoom);
-  $('btn-join-room').addEventListener('click',()=>netJoinRoom());
-  $('btn-refresh-rooms').addEventListener('click',refreshRoomList);
-  $('rooms-list').addEventListener('click',e=>{const b=e.target.closest('.room-join');if(b&&!b.disabled){$('room-code').value=b.dataset.code;netJoinRoom(b.dataset.code);}});
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
   $('btn-quit').addEventListener('click', goTitle);
   $('btn-again').addEventListener('click', startMatch);
@@ -1893,23 +1628,7 @@ document.addEventListener('pointerlockchange', () => {
   } else {
     mouse.left = mouse.right = false;
     for (const k in keys) keys[k] = false;
-    if (state === 'playing' && setup.playMode === 'online' && net.started) {
-      // En online, perder el bloqueo del ratón (por ejemplo, al pulsar ESC)
-      // no pausa la simulación ni detiene el tiempo de la partida.
-      showScreen(null);
-      showMsg('PARTIDA ONLINE: HAZ CLIC PARA VOLVER A CONTROLAR LA CÁMARA', 2.5);
-    } else if (state === 'playing') {
-      state = 'paused';
-      showScreen('pause');
-    }
-  }
-});
-// El navegador libera el ratón al pulsar ESC. En online, un clic permite
-// recuperar el control de la cámara sin pausar ni reiniciar la partida.
-canvas.addEventListener('click', () => {
-  if (state === 'playing' && setup.playMode === 'online' && net.started &&
-      document.pointerLockElement !== canvas) {
-    requestLock();
+    if (state === 'playing') { state = 'paused'; showScreen('pause'); }
   }
 });
 document.addEventListener('pointerlockerror', () => { /* el usuario puede volver a hacer clic */ });
@@ -1959,15 +1678,12 @@ function simulate(dt) {
   if (P.alive) updatePlayer(dt);
   else {
     P.ch.animate(dt, DEADA);
-    deathSequenceT += dt;
     P.respawnT -= dt;
     if (P.respawnT <= 0) respawnPlayer();
   }
   for (let i = 0; i < enemies.length; i++) if (enemies[i].active) enemies[i].update(dt);
   separate();
   updateBullets(dt);
-  recordKillerFrames();
-  sendNetworkState();
   if (match.timeLeft <= 0) { match.timeLeft = 0; endMatch(); }
 }
 
