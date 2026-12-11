@@ -27,6 +27,7 @@ const allowedFiles = new Set([
 ]);
 
 let hostId = null;
+let roomInfo = null;
 const players = new Map();
 
 function getLocalIPv4() {
@@ -82,15 +83,18 @@ io.use((socket, next) => {
   const auth = socket.handshake.auth || {};
   const name = String(auth.name || '').trim().replace(/[<>]/g, '').slice(0, 18);
   const role = auth.role === 'host' ? 'host' : 'client';
+  const room = auth.room || {};
   if (!name) return next(new Error('Escribe un nombre de jugador.'));
   socket.data.playerName = name;
   socket.data.role = role;
+  socket.data.room = { name: String(room.roomName || '').trim().replace(/[<>]/g, '').slice(0, 24), teams: room.teams === true };
   next();
 });
 
 function sendLobby() {
   io.to(ROOM).emit('lobby:update', {
     hostConnected: Boolean(hostId),
+    room: roomInfo,
     players: Array.from(players.values()).map(p => ({
       id: p.id,
       name: p.name,
@@ -110,6 +114,7 @@ io.on('connection', socket => {
       return;
     }
     hostId = socket.id;
+    roomInfo = { name: socket.data.room.name || ('Sala de ' + socket.data.playerName), teams: socket.data.room.teams };
   } else if (!hostId) {
     socket.emit('lobby:error', 'El anfitrión todavía no ha abierto su sala.');
     socket.disconnect(true);
@@ -130,13 +135,14 @@ io.on('connection', socket => {
   };
   players.set(socket.id, player);
   socket.join(ROOM);
-  socket.emit('lobby:ready', { role, hostName: players.get(hostId)?.name || '' });
+  socket.emit('lobby:ready', { role, hostName: players.get(hostId)?.name || '', room: roomInfo });
   sendLobby();
 
   socket.on('disconnect', () => {
     players.delete(socket.id);
     if (hostId === socket.id) {
       hostId = null;
+      roomInfo = null;
       io.to(ROOM).emit('lobby:closed', 'El anfitrión ha cerrado el servidor.');
       for (const id of Array.from(players.keys())) {
         const peer = io.sockets.sockets.get(id);
