@@ -14,6 +14,7 @@
   function connect(id,name,host){
     if(socket)socket.close();
     playerId=String(id);playerName=name||'Jugador';isHost=!!host;started=false;
+    if(window.__CS)window.__CS.setNetworkName(playerName);
     const wsUrl=(location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?id='+encodeURIComponent(playerId);
     socket=new WebSocket(wsUrl);
     socket.addEventListener('open',()=>{
@@ -38,12 +39,11 @@
         latestPlayers=Array.isArray(msg.players)?msg.players:[];
         renderActors();
       }else if(msg.type==='world'){
-        latestWorld=Array.isArray(msg.actors)?msg.actors:[];
-        renderActors();
+        if(!isHost){latestWorld=Array.isArray(msg.actors)?msg.actors:[];renderActors();}
       }else if(msg.type==='start'){
         if(!started){
           started=true;
-          if(window.__CS)window.__CS.startNetworkMatch(false,msg.room&&msg.room.maxPlayers,msg.room&&msg.room.mode==='teams');
+          if(window.__CS)window.__CS.startNetworkMatch(false,msg.room&&msg.room.maxPlayers,msg.room&&msg.room.mode==='teams',msg.room&&msg.room.players&&msg.room.players.length);
           status('Partida iniciada. Haz clic sobre el juego para capturar el ratón.');
         }
       }else if(msg.type==='back'){
@@ -78,7 +78,8 @@
     started=true;
     safeSend({type:'start'});
     if(window.__CS)window.__CS.startNetworkMatch(true,document.getElementById('room-capacity').value,
-      document.querySelector('#room-mode .opt.sel')?.dataset.roomMode==='teams');
+      document.querySelector('#room-mode .opt.sel')?.dataset.roomMode==='teams',
+      document.querySelectorAll('#lobby-players .player-entry').length);
     status('Partida iniciada. Haz clic sobre el juego para capturar el ratón.');
   }
   function leave(){
