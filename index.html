@@ -50,6 +50,80 @@
   </div>
 </div>
 
+<!-- ============ Selección de modo ============ -->
+<div id="screen-mode" class="screen hidden">
+  <div class="box small">
+    <h2>JUGAR</h2>
+    <p class="sub">Elige cómo quieres jugar.</p>
+    <div class="menu-actions">
+      <button id="btn-single" class="btn">UN JUGADOR</button>
+      <button id="btn-multi" class="btn">MULTIJUGADOR</button>
+      <button id="btn-mode-back" class="btn alt">VOLVER</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ Menú multijugador ============ -->
+<div id="screen-multi" class="screen hidden">
+  <div class="box wide">
+    <h2>MULTIJUGADOR LAN</h2>
+    <p class="sub">Juega con otras personas conectadas a la misma red local.</p>
+    <div class="notice">
+      <strong>REQUISITO PARA SER ANFITRIÓN</strong>
+      <p>Para crear una sala necesitas tener Node.js instalado en tu ordenador. Los jugadores que se unan no necesitan instalarlo.</p>
+      <a href="https://nodejs.org/" target="_blank" rel="noopener">Descargar Node.js</a>
+    </div>
+    <div class="grp">
+      <label class="lbl" for="host-player-name">TU NOMBRE</label>
+      <input id="host-player-name" class="field" maxlength="18" placeholder="Jugador">
+    </div>
+    <div class="grp">
+      <label class="lbl" for="room-name">NOMBRE DE LA SALA</label>
+      <input id="room-name" class="field" maxlength="24" placeholder="Mi sala">
+    </div>
+    <div class="grp">
+      <div class="lbl">MODO DE JUEGO</div>
+      <div class="opts" id="room-mode">
+        <button class="opt sel" data-room-mode="ffa">TODOS CONTRA TODOS</button>
+        <button class="opt" data-room-mode="teams">EQUIPOS</button>
+      </div>
+    </div>
+    <div class="grp">
+      <label class="lbl" for="room-capacity">MÁXIMO DE JUGADORES</label>
+      <select id="room-capacity" class="field"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>10</option></select>
+    </div>
+    <div class="row-btns">
+      <button id="btn-multi-back" class="btn alt">VOLVER</button>
+      <button id="btn-create-room" class="btn">CREAR SALA</button>
+    </div>
+    <div class="divider-label">O ÚNETE A UNA SALA</div>
+    <label class="lbl" for="join-ip">IPv4 DEL ANFITRIÓN</label>
+    <div class="join-row">
+      <input id="join-ip" class="field" placeholder="Ej. 192.168.1.35" inputmode="decimal">
+      <button id="btn-join-ip" class="btn">CONECTAR</button>
+    </div>
+    <p id="multi-status" class="desc" role="status">La conexión directa por IPv4 estará disponible cuando el anfitrión tenga su servidor iniciado.</p>
+  </div>
+</div>
+
+<!-- ============ Sala / lobby ============ -->
+<div id="screen-lobby" class="screen hidden">
+  <div class="box wide">
+    <h2 id="lobby-title">SALA</h2>
+    <p class="sub" id="lobby-description"></p>
+    <div class="lobby-details" id="lobby-details"></div>
+    <div class="grp">
+      <div class="lbl">JUGADORES CONECTADOS</div>
+      <div id="lobby-players" class="player-list"></div>
+    </div>
+    <p class="desc">Esta primera fase prepara la creación y conexión al lobby. La sincronización de la partida 3D entre jugadores se implementará después.</p>
+    <div class="row-btns">
+      <button id="btn-lobby-back" class="btn alt">VOLVER</button>
+      <button id="btn-lobby-refresh" class="btn">ACTUALIZAR</button>
+    </div>
+  </div>
+</div>
+
 <!-- ============ Configuración de partida ============ -->
 <div id="screen-setup" class="screen side hidden">
   <div class="box wide">
