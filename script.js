@@ -1667,13 +1667,11 @@ function wireUI() {
       $('multi-status').textContent = 'Introduce una dirección IPv4 válida.'; return;
     }
     currentRoomAddress = 'http://' + ip + ':3000';
-    $('multi-status').textContent = 'Buscando sala en ' + currentRoomAddress + '...';
-    try {
-      const data = await roomRequest(currentRoomAddress + '/api/room');
-      const joined = await roomRequest(currentRoomAddress + '/api/join', {method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({name:$('host-player-name').value.trim() || 'Jugador'})});
-      renderLobby(joined, false);
-    } catch (error) { $('multi-status').textContent = error.message; }
+    const playerName = $('host-player-name').value.trim() || 'Jugador';
+    $('multi-status').textContent = 'Conectando con ' + currentRoomAddress + '...';
+    // Navegamos al servidor anfitrión para evitar el bloqueo de contenido mixto
+    // cuando el juego se abrió desde una página HTTPS.
+    location.href = currentRoomAddress + '/?joinName=' + encodeURIComponent(playerName);
   });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', startMatch);
@@ -1683,6 +1681,18 @@ function wireUI() {
   $('btn-menu').addEventListener('click', goTitle);
 }
 wireUI();
+
+const requestedJoinName = new URLSearchParams(location.search).get('joinName');
+if (requestedJoinName) {
+  currentRoomAddress = location.origin;
+  roomRequest('/api/room').then(() => roomRequest('/api/join', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:requestedJoinName})
+  })).then(data => renderLobby(data, false)).catch(error => {
+    showMenuScreen('multi');
+    $('multi-status').textContent = error.message;
+  });
+}
 
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
