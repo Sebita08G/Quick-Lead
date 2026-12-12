@@ -1369,7 +1369,7 @@ function updateBullets(dt) {
 
 /* ------------------------------------------------------------------ CÁMARA */
 function updateCamera(dt) {
-  if (state === 'title' || state === 'setup' || state === 'ended') {
+  if (state === 'title' || state === 'mode' || state === 'multi' || state === 'lobby' || state === 'setup' || state === 'ended') {
     const a = time * 0.15;
     camera.position.set(Math.sin(a) * 22, 12, Math.cos(a) * 22);
     camera.lookAt(0, 1.2, 0);
@@ -1611,7 +1611,8 @@ function renderLobby(data, host) {
   $('lobby-title').textContent = data.name || 'SALA';
   $('lobby-description').textContent = (data.mode === 'teams' ? 'Equipos' : 'Todos contra todos') +
     ' · ' + data.players.length + '/' + data.maxPlayers + ' jugadores';
-  $('lobby-details').textContent = 'ANFITRIÓN: ' + data.hostName + ' · DIRECCIÓN: ' + currentRoomAddress + ':3000';
+  const hostAddresses = host && data.ips && data.ips.length ? data.ips.map(x => x.address + ':3000').join(' | ') : currentRoomAddress.replace(/^https?:\\/\\//,'');
+  $('lobby-details').textContent = 'ANFITRIÓN: ' + data.hostName + ' · DIRECCIÓN: ' + hostAddresses;
   $('lobby-players').innerHTML = data.players.map(p => '<div class="player-entry">' +
     String(p.name).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])) +
     (p.host ? ' <b>(ANFITRIÓN)</b>' : '') + '</div>').join('');
