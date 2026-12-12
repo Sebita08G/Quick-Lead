@@ -10,6 +10,6 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Iniciando servidor LAN de QUICK LEAD...
-start "" http://localhost:3000
+start "" /B cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:3000"
 node server.js
 pause
