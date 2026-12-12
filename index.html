@@ -116,10 +116,11 @@
       <div class="lbl">JUGADORES CONECTADOS</div>
       <div id="lobby-players" class="player-list"></div>
     </div>
-    <p class="desc">Esta primera fase prepara la creación y conexión al lobby. La sincronización de la partida 3D entre jugadores se implementará después.</p>
+    <p class="desc">Conexión en tiempo real activada. Esta versión de prueba sincroniza la presencia y las posiciones; el combate compartido aún está en desarrollo.</p>
     <div class="row-btns">
       <button id="btn-lobby-back" class="btn alt">VOLVER</button>
       <button id="btn-lobby-refresh" class="btn">ACTUALIZAR</button>
+      <button id="btn-lobby-start" class="btn hidden">INICIAR PARTIDA</button>
     </div>
   </div>
 </div>
@@ -205,5 +206,6 @@
   }
 </script>
 <script src="script.js"></script>
+<script src="lan-client.js"></script>
 </body>
 </html>
