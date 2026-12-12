@@ -1425,7 +1425,7 @@ const el = {
   hpFill: $('hp-fill'), hpTxt: $('hp-txt'), regen: $('regen'), en: $('en-count'), msg: $('msg'),
   slotP: $('slot-pistol'), slotK: $('slot-knife'), timer: $('timer'), board: $('board'), feed: $('feed')
 };
-const scr = { title: $('screen-title'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
+const scr = { title: $('screen-title'), mode: $('screen-mode'), multi: $('screen-multi'), lobby: $('screen-lobby'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
 function showScreen(name) { Object.keys(scr).forEach(k => scr[k].classList.toggle('hidden', k !== name)); }
 
 let lastHp = -1, lastKills = -1, lastGap = -1, lastAim = null, lastTimer = '', lastBoard = '', lastFeed = '', boardT = 0;
@@ -1598,6 +1598,32 @@ function goTitle() {
   showScreen('title');
 }
 function goSetup() { state = 'setup'; applyPreview(); showScreen('setup'); }
+function showMenuScreen(name) { state = name; showScreen(name); }
+let selectedRoomMode = 'ffa';
+let currentRoomAddress = '';
+async function roomRequest(url, options) {
+  const response = await fetch(url, Object.assign({ cache: 'no-store' }, options || {}));
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'No se pudo conectar con el servidor.');
+  return data;
+}
+function renderLobby(data, host) {
+  $('lobby-title').textContent = data.name || 'SALA';
+  $('lobby-description').textContent = (data.mode === 'teams' ? 'Equipos' : 'Todos contra todos') +
+    ' · ' + data.players.length + '/' + data.maxPlayers + ' jugadores';
+  $('lobby-details').textContent = 'ANFITRIÓN: ' + data.hostName + ' · DIRECCIÓN: ' + currentRoomAddress + ':3000';
+  $('lobby-players').innerHTML = data.players.map(p => '<div class="player-entry">' +
+    String(p.name).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])) +
+    (p.host ? ' <b>(ANFITRIÓN)</b>' : '') + '</div>').join('');
+  $('btn-lobby-refresh').classList.toggle('hidden', host);
+  showMenuScreen('lobby');
+}
+async function refreshLobby() {
+  try {
+    const data = await roomRequest(currentRoomAddress + '/api/room');
+    renderLobby(data, false);
+  } catch (error) { $('multi-status').textContent = error.message; showMenuScreen('multi'); }
+}
 
 function wireUI() {
   const markSel = () => {
@@ -1610,7 +1636,44 @@ function wireUI() {
   document.querySelectorAll('#opt-total .opt').forEach(b => b.addEventListener('click', () => { setup.total = +b.dataset.total; markSel(); applyPreview(); }));
   document.querySelectorAll('#opt-mode .opt').forEach(b => b.addEventListener('click', () => { setup.teams = b.dataset.teams === '1'; markSel(); applyPreview(); }));
   markSel();
-  $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
+  $('btn-title-play').addEventListener('click', () => { Snd.init(); showMenuScreen('mode'); });
+  $('btn-single').addEventListener('click', goSetup);
+  $('btn-multi').addEventListener('click', () => { $('multi-status').textContent = 'Introduce tus datos para crear una sala o la IPv4 de un anfitrión.'; showMenuScreen('multi'); });
+  $('btn-mode-back').addEventListener('click', () => showMenuScreen('title'));
+  $('btn-multi-back').addEventListener('click', () => showMenuScreen('mode'));
+  $('btn-lobby-back').addEventListener('click', () => showMenuScreen('multi'));
+  $('btn-lobby-refresh').addEventListener('click', refreshLobby);
+  document.querySelectorAll('#room-mode .opt').forEach(b => b.addEventListener('click', () => {
+    selectedRoomMode = b.dataset.roomMode;
+    document.querySelectorAll('#room-mode .opt').forEach(x => x.classList.toggle('sel', x === b));
+  }));
+  $('btn-create-room').addEventListener('click', async () => {
+    const name = $('host-player-name').value.trim() || 'Jugador';
+    const roomName = $('room-name').value.trim() || 'Sala de ' + name;
+    $('multi-status').textContent = 'Creando sala...';
+    try {
+      const data = await roomRequest('/api/room', { method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({hostName:name, name:roomName, mode:selectedRoomMode, maxPlayers:+$('room-capacity').value}) });
+      currentRoomAddress = location.origin;
+      renderLobby(data, true);
+    } catch (error) {
+      $('multi-status').textContent = error.message + ' Para alojar, inicia Quick Lead con iniciar-servidor.bat.';
+    }
+  });
+  $('btn-join-ip').addEventListener('click', async () => {
+    const ip = $('join-ip').value.trim();
+    if (!/^(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)$/.test(ip)) {
+      $('multi-status').textContent = 'Introduce una dirección IPv4 válida.'; return;
+    }
+    currentRoomAddress = 'http://' + ip + ':3000';
+    $('multi-status').textContent = 'Buscando sala en ' + currentRoomAddress + '...';
+    try {
+      const data = await roomRequest(currentRoomAddress + '/api/room');
+      const joined = await roomRequest(currentRoomAddress + '/api/join', {method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({name:$('host-player-name').value.trim() || 'Jugador'})});
+      renderLobby(joined, false);
+    } catch (error) { $('multi-status').textContent = error.message; }
+  });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', startMatch);
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
