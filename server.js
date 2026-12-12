@@ -54,7 +54,8 @@ const server = http.createServer(async (req,res) => {
       room = { name:String(body.name || ('Sala de ' + hostName)).trim().slice(0,24), hostName,
         mode:body.mode === 'teams' ? 'teams' : 'ffa', maxPlayers:Math.max(2,Math.min(10,Number(body.maxPlayers)||6)) };
       clients.clear(); clients.set('host',{id:'host',name:hostName,host:true});
-      return send(res,201,roomInfo());
+      const info = roomInfo(); info.ips = getIPv4();
+      return send(res,201,info);
     } catch (e) { return send(res,400,{error:e.message}); }
   }
   if (url.pathname === '/api/join' && req.method === 'POST') {
@@ -73,9 +74,8 @@ const server = http.createServer(async (req,res) => {
   }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { return send(res,400,{error:'Ruta no válida'}); }
-  const requested = path.resolve(ROOT, '.' + pathname);
-  if (!requested.startsWith(ROOT + path.sep) && requested !== path.join(ROOT,'index.html')) return send(res,403,{error:'Prohibido'});
-  const file = pathname === '/' ? path.join(ROOT,'index.html') : requested;
+  const file = pathname === '/' ? path.join(ROOT,'index.html') : path.resolve(ROOT, '.' + pathname);
+  if (!file.startsWith(ROOT + path.sep)) return send(res,403,{error:'Prohibido'});
   fs.readFile(file,(err, data) => {
     if (err) { res.writeHead(404); return res.end('No encontrado'); }
     res.writeHead(200,{'Content-Type':mime[path.extname(file)] || 'application/octet-stream'});
