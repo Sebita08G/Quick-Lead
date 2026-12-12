@@ -80,6 +80,10 @@ function handleWsMessage(id, raw) {
       kills:Math.max(0,Number(msg.state.kills)||0), deaths:Math.max(0,Number(msg.state.deaths)||0)
     };
     broadcast({type:'players',players:Array.from(clients.values()).filter(p=>p.state).map(p=>({id:p.id,name:p.name,host:p.host,team:p.team||0,...p.state}))});
+  } else if (msg.type==='world' && player.host && Array.isArray(msg.actors)) {
+    const remote=Array.from(clients.values()).filter(p=>!p.host && p.state).map(p=>({id:p.id,name:p.name,team:p.team||0,...p.state}));
+    const ids=new Set(msg.actors.map(a=>String(a.id)));
+    broadcast({type:'world',actors:msg.actors.concat(remote.filter(p=>!ids.has(String(p.id))))});
   } else if (msg.type==='start' && player.host) {
     room.started=true;
     broadcast({type:'start',room:roomInfo()});
