@@ -17,7 +17,7 @@ html, body {
   user-select: none;
 }
 
-#game { position: fixed; inset: 0; }
+#game { position: fixed; inset: 0; z-index: 0; background: radial-gradient(ellipse at 50% 42%, #27365d 0%, #111a32 48%, #080b18 100%); }
 #game canvas { width: 100% !important; height: 100% !important; display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
 
 .hidden { display: none !important; }
