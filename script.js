@@ -1866,8 +1866,9 @@ window.__CS = {
   update: update, P: P, enemies: enemies, fighters: fighters, match: match, setup: setup, startMatch: startMatch,
   getState: () => state, keys: keys, mouse: mouse, damagePlayer: damagePlayer, goSetup: goSetup, goTitle: goTitle,
   applyNetworkActors: applyNetworkActors, getNetworkPose: networkPose, getNetworkWorld: networkWorld,
-  startNetworkMatch: (host, maxPlayers, teams) => {
-    if (host) setup.total = Math.max(2,Math.min(10,Number(maxPlayers)||6));
+  setNetworkName: (name) => { P.name = String(name || 'Jugador').slice(0,18); },
+  startNetworkMatch: (host, maxPlayers, teams, connectedPlayers) => {
+    if (host) setup.total = Math.max(1,Math.min(10,(Number(maxPlayers)||6)-Math.max(0,(Number(connectedPlayers)||1)-1)));
     else setup.total = 1;
     setup.teams = !!teams;
     startMatch();
