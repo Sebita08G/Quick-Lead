@@ -199,6 +199,41 @@
   </div>
 </div>
 
+<script>
+/* Menús de respaldo: se registran antes de iniciar Three.js para que un fallo
+   del motor 3D no deje bloqueados los botones de navegación. */
+(function () {
+  const byId = id => document.getElementById(id);
+  const screens = ['title','mode','multi','lobby','setup','pause','end'];
+  function show(name) {
+    screens.forEach(key => {
+      const el = byId('screen-' + key);
+      if (el) el.classList.toggle('hidden', key !== name);
+    });
+  }
+  byId('btn-title-play')?.addEventListener('click', () => show('mode'));
+  byId('btn-single')?.addEventListener('click', () => {
+    if (window.__CS && typeof window.__CS.goSetup === 'function') window.__CS.goSetup();
+    else {
+      show('setup');
+      const start = byId('btn-start');
+      if (start) start.disabled = true;
+      const note = document.querySelector('#screen-setup .box');
+      if (note && !byId('engine-error')) {
+        const msg = document.createElement('p');
+        msg.id = 'engine-error';
+        msg.className = 'hint';
+        msg.textContent = 'El motor 3D no se ha iniciado. Recarga la página y comprueba la consola del navegador.';
+        note.appendChild(msg);
+      }
+    }
+  });
+  byId('btn-multi')?.addEventListener('click', () => show('multi'));
+  byId('btn-mode-back')?.addEventListener('click', () => show('title'));
+  byId('btn-multi-back')?.addEventListener('click', () => show('mode'));
+  byId('btn-lobby-back')?.addEventListener('click', () => show('multi'));
+})();
+</script>
 <script src="lib/three.min.js"></script>
 <script>
   if (!window.THREE) {
