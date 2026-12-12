@@ -187,3 +187,21 @@ kbd { background: #1d2447; border: 2px solid #4a5aa0; padding: 1px 6px; font-fam
 @media (max-height: 700px) {
   .title-wrap .logo { font-size: 70px; } .title-wrap .logo span { font-size: 52px; }
 }
+
+
+/* ---------- Menús multijugador LAN ---------- */
+.menu-actions { display:flex; flex-direction:column; gap:14px; margin-top:24px; }
+.notice { border:2px solid var(--yel); background:rgba(255,210,63,.08); padding:12px; margin:14px 0 18px; font-size:13px; line-height:1.5; }
+.notice strong { color:var(--yel); display:block; margin-bottom:6px; letter-spacing:1px; }
+.notice a { color:var(--cyan); display:inline-block; margin-top:7px; }
+.field { width:100%; min-width:0; background:#151a35; color:#fff; border:3px solid #3a4580; padding:10px 12px; font: bold 15px "Courier New",monospace; }
+.field:focus { outline:2px solid var(--cyan); }
+.divider-label { text-align:center; color:var(--yel); font-size:12px; letter-spacing:2px; margin:20px 0 12px; }
+.join-row { display:flex; gap:10px; align-items:stretch; }
+.join-row .btn { font-size:14px; padding:8px 12px; letter-spacing:1px; }
+.lobby-details { color:var(--cyan); background:#111831; border:2px solid #3a4580; padding:12px; margin:12px 0; font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
+.player-list { display:grid; gap:7px; }
+.player-entry { padding:9px 12px; background:#151a35; border-left:4px solid var(--cyan); color:#e8f0ff; }
+.player-entry b { color:var(--yel); font-size:11px; }
+#screen-multi .box.wide, #screen-lobby .box.wide { max-width:620px; }
+@media(max-width:600px) { .join-row { flex-direction:column; } .btn { font-size:17px; padding:10px 18px; } }
