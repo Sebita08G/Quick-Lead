@@ -109,6 +109,9 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.BasicShadowMap;
 canvasHost.appendChild(renderer.domElement);
 const canvas = renderer.domElement;
+canvas.addEventListener('click', () => {
+  if (state === 'playing' && document.pointerLockElement !== canvas) requestLock();
+});
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b0e1c);
