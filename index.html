@@ -234,13 +234,44 @@
   byId('btn-lobby-back')?.addEventListener('click', () => show('multi'));
 })();
 </script>
-<script src="lib/three.min.js"></script>
 <script>
-  if (!window.THREE) {
-    document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>');
+/* Carga secuencial y con respaldo del motor 3D. */
+(function () {
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = src;
+      tag.onload = resolve;
+      tag.onerror = () => reject(new Error('No se pudo cargar ' + src));
+      document.head.appendChild(tag);
+    });
   }
+  async function boot() {
+    let localError = null;
+    try { await loadScript('lib/three.min.js'); }
+    catch (error) { localError = error; }
+
+    if (!window.THREE) {
+      try { await loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'); }
+      catch (error) {
+        const msg = document.createElement('p');
+        msg.style.cssText = 'position:fixed;top:40%;left:5%;right:5%;text-align:center;color:#ff8a8a;z-index:9999;font:bold 16px monospace';
+        msg.textContent = 'No se pudo cargar el motor 3D. Comprueba lib/three.min.js o tu conexión a Internet. ' + (localError ? localError.message : error.message);
+        document.body.appendChild(msg);
+        return;
+      }
+    }
+    if (!window.THREE) throw new Error('Three.js se descargó, pero no creó window.THREE.');
+    await loadScript('script.js');
+    await loadScript('lan-client.js');
+  }
+  boot().catch(error => {
+    const msg = document.createElement('p');
+    msg.style.cssText = 'position:fixed;top:40%;left:5%;right:5%;text-align:center;color:#ff8a8a;z-index:9999;font:bold 16px monospace';
+    msg.textContent = 'Error al iniciar Quick Lead: ' + error.message;
+    document.body.appendChild(msg);
+  });
+})();
 </script>
-<script src="script.js"></script>
-<script src="lan-client.js"></script>
 </body>
 </html>
