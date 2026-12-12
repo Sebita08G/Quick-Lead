@@ -37,6 +37,11 @@ function angDiff(a, b) {
   return d;
 }
 const $ = (id) => document.getElementById(id);
+// Respaldo del botón principal: abre el selector incluso si falla una parte posterior del arranque 3D.
+$('btn-title-play').addEventListener('click', () => {
+  $('screen-title').classList.add('hidden');
+  $('screen-mode').classList.remove('hidden');
+});
 
 /* ------------------------------------------------------------------ AUDIO */
 const Snd = {
@@ -1617,6 +1622,7 @@ function renderLobby(data, host) {
     String(p.name).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])) +
     (p.host ? ' <b>(ANFITRIÓN)</b>' : '') + '</div>').join('');
   $('btn-lobby-refresh').classList.toggle('hidden', host);
+  $('btn-lobby-start').classList.toggle('hidden', !host);
   showMenuScreen('lobby');
 }
 async function refreshLobby() {
@@ -1642,8 +1648,14 @@ function wireUI() {
   $('btn-multi').addEventListener('click', () => { $('multi-status').textContent = 'Introduce tus datos para crear una sala o la IPv4 de un anfitrión.'; showMenuScreen('multi'); });
   $('btn-mode-back').addEventListener('click', () => showMenuScreen('title'));
   $('btn-multi-back').addEventListener('click', () => showMenuScreen('mode'));
-  $('btn-lobby-back').addEventListener('click', () => showMenuScreen('multi'));
+  $('btn-lobby-back').addEventListener('click', () => {
+    if (window.QuickLeadLAN) window.QuickLeadLAN.leave();
+    showMenuScreen('multi');
+  });
   $('btn-lobby-refresh').addEventListener('click', refreshLobby);
+  $('btn-lobby-start').addEventListener('click', () => {
+    if (window.QuickLeadLAN) window.QuickLeadLAN.start();
+  });
   document.querySelectorAll('#room-mode .opt').forEach(b => b.addEventListener('click', () => {
     selectedRoomMode = b.dataset.roomMode;
     document.querySelectorAll('#room-mode .opt').forEach(x => x.classList.toggle('sel', x === b));
@@ -1657,6 +1669,7 @@ function wireUI() {
         body:JSON.stringify({hostName:name, name:roomName, mode:selectedRoomMode, maxPlayers:+$('room-capacity').value}) });
       currentRoomAddress = location.origin;
       renderLobby(data, true);
+      if (window.QuickLeadLAN) window.QuickLeadLAN.connect(data.clientId, name, true);
     } catch (error) {
       $('multi-status').textContent = error.message + ' Para alojar, inicia Quick Lead con iniciar-servidor.bat.';
     }
@@ -1688,7 +1701,10 @@ if (requestedJoinName) {
   roomRequest('/api/room').then(() => roomRequest('/api/join', {
     method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:requestedJoinName})
-  })).then(data => renderLobby(data, false)).catch(error => {
+  })).then(data => {
+    renderLobby(data, false);
+    if (window.QuickLeadLAN) window.QuickLeadLAN.connect(data.clientId, requestedJoinName, false);
+  }).catch(error => {
     showMenuScreen('multi');
     $('multi-status').textContent = error.message;
   });
@@ -1809,10 +1825,53 @@ applyPreview();
 showScreen('title');
 requestAnimationFrame(frame);
 
+// Avatares remotos de la sesión LAN. Se interpolan desde los estados recibidos por WebSocket.
+const networkActors = new Map();
+function applyNetworkActors(list, selfId) {
+  const seen = new Set();
+  for (const data of (list || [])) {
+    if (!data || String(data.id) === String(selfId)) continue;
+    const id = String(data.id); seen.add(id);
+    let actor = networkActors.get(id);
+    if (!actor) {
+      const cfg = CHAR_ENEMY[networkActors.size % CHAR_ENEMY.length];
+      const ch = new Character(cfg); scene.add(ch.root);
+      actor = { ch, phase:0, name:String(data.name || 'Jugador'), id };
+      networkActors.set(id, actor);
+    }
+    actor.name = String(data.name || actor.name);
+    actor.ch.root.visible = data.alive !== false;
+    actor.ch.root.position.set(Number(data.x)||0, Number(data.y)||0, Number(data.z)||0);
+    actor.ch.root.rotation.y = Number(data.yaw)||0;
+    actor.ch.marker.visible = !!match.teams;
+    if (data.team !== undefined) actor.ch.marker.material.color.setHex(Number(data.team) ? TEAM_INFO[1].hex : TEAM_INFO[0].hex);
+    actor.ch.animate(0.05, {speed:Number(data.speed)||0,run:!!data.run,crouch:data.crouch?1:0,aim:!!data.aim,pitch:Number(data.pitch)||0,stab:-1,dead:data.alive===false});
+  }
+  for (const [id, actor] of networkActors) {
+    if (!seen.has(id)) { scene.remove(actor.ch.root); networkActors.delete(id); }
+  }
+}
+function networkPose() {
+  return {x:P.x,y:P.y,z:P.z,yaw:P.yaw,pitch:P.pitch,speed:Math.hypot(P.vx,P.vz),run:!!keys.KeyC,
+    crouch:P.crouch>0.5,aim:!!P.aim,alive:!!P.alive,hp:P.hp,kills:P.kills,deaths:P.deaths};
+}
+function networkWorld() {
+  const out=[{id:'host',name:P.name||'Anfitrión',team:P.team||0,...networkPose()}];
+  for (const e of enemies) if (e.active) out.push({id:'bot-'+e.id,name:e.name,team:e.team,x:e.x,y:e.y,z:e.z,yaw:e.yaw,
+    speed:Math.hypot(e.vx,e.vz),run:Math.hypot(e.vx,e.vz)>4.5,crouch:e.crouch,aim:e.as.aim,alive:e.alive,hp:e.hp,kills:e.kills,deaths:e.deaths});
+  return out;
+}
 // Acceso para depuración
 window.__CS = {
   update: update, P: P, enemies: enemies, fighters: fighters, match: match, setup: setup, startMatch: startMatch,
-  getState: () => state, keys: keys, mouse: mouse, damagePlayer: damagePlayer, goSetup: goSetup, goTitle: goTitle
+  getState: () => state, keys: keys, mouse: mouse, damagePlayer: damagePlayer, goSetup: goSetup, goTitle: goTitle,
+  applyNetworkActors: applyNetworkActors, getNetworkPose: networkPose, getNetworkWorld: networkWorld,
+  startNetworkMatch: (host, maxPlayers, teams) => {
+    if (host) setup.total = Math.max(2,Math.min(10,Number(maxPlayers)||6));
+    else setup.total = 1;
+    setup.teams = !!teams;
+    startMatch();
+  }
 };
 
 })();
