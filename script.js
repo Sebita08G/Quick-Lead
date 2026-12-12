@@ -1663,7 +1663,7 @@ function wireUI() {
   });
   $('btn-join-ip').addEventListener('click', async () => {
     const ip = $('join-ip').value.trim();
-    if (!/^(?:(?:25[0-5]|2[0-4]\d|1?\\d?\\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\\d?\\d)$/.test(ip)) {
+    if (!/^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(ip)) {
       $('multi-status').textContent = 'Introduce una dirección IPv4 válida.'; return;
     }
     currentRoomAddress = 'http://' + ip + ':3000';
