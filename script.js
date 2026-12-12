@@ -1599,6 +1599,7 @@ function endMatch() {
   updateBoard();
 }
 function goTitle() {
+  if (window.QuickLeadLAN) window.QuickLeadLAN.leave();
   state = 'title';
   el.hud.classList.add('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
