@@ -1994,7 +1994,7 @@ function wireUI() {
     const t = e.target.dataset.teamSize;
     if (t === undefined) return;
     setup.teamSizes[+t] = +e.target.value;
-    validateTeams();
+    validateTeams(); applyPreview();
   });
   normalizeTeamSizes();
   markSel();
