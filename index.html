@@ -56,12 +56,19 @@
     <h2>PARTIDA</h2>
 
     <div class="grp">
-      <div class="lbl">PERSONAJES EN EL CAMPO (TÚ INCLUIDO)</div>
+      <div class="lbl">PERSONAJES EN EL CAMPO (TÚ INCLUIDO) · MÁXIMO 12</div>
       <div class="opts" id="opt-total">
+        <button class="opt" data-total="2">2</button>
+        <button class="opt" data-total="3">3</button>
         <button class="opt" data-total="4">4</button>
+        <button class="opt" data-total="5">5</button>
         <button class="opt sel" data-total="6">6</button>
+        <button class="opt" data-total="7">7</button>
         <button class="opt" data-total="8">8</button>
+        <button class="opt" data-total="9">9</button>
         <button class="opt" data-total="10">10</button>
+        <button class="opt" data-total="11">11</button>
+        <button class="opt" data-total="12">12</button>
       </div>
     </div>
 
@@ -70,6 +77,18 @@
       <div class="opts" id="opt-mode">
         <button class="opt sel" data-teams="0">TODOS CONTRA TODOS</button>
         <button class="opt" data-teams="1">EQUIPOS</button>
+      </div>
+      <p class="desc" id="mode-desc"></p>
+      <div class="grp" id="team-config" hidden>
+        <div class="lbl">CANTIDAD DE EQUIPOS</div>
+        <div class="opts" id="opt-team-count">
+          <button class="opt sel" data-team-count="2">2</button>
+          <button class="opt" data-team-count="3">3</button>
+          <button class="opt" data-team-count="4">4</button>
+        </div>
+        <div class="lbl team-count-label">MIEMBROS POR EQUIPO</div>
+        <div id="team-distribution" class="team-distribution"></div>
+        <p class="desc" id="team-validation"></p>
       </div>
       <p class="desc" id="mode-desc"></p>
     </div>
