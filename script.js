@@ -719,8 +719,8 @@ let vig = 0, chSpread = 0, hitT = 0, msgT = 0, camShake = 0, hurtSndT = 0;
 let shoulderSide = 1;   // hombro SOLO al apuntar (1 = derecho, -1 = izquierdo)
 let fpMode = false; // R alterna entre primera y tercera persona.
 const MATCH_TIME = 180;                    // 3 minutos
-const match = { total: 6, teams: false, timeLeft: MATCH_TIME };
-const setup = { total: 6, teams: false };  // elecciones del menú
+const match = { total: 6, teams: false, teamCount: 2, teamSizes: [3, 3, 0, 0], timeLeft: MATCH_TIME };
+const setup = { total: 6, teams: false, teamCount: 2, teamSizes: [3, 3, 0, 0] };  // elecciones del menú
 let lastSec = -1;
 
 function isFP() { return fpMode; }
@@ -730,15 +730,20 @@ const FIGHTER_INFO = [
   { name: 'TÚ', css: '#1f6bff' }, { name: 'ROJO', css: '#d6322e' }, { name: 'VERDE', css: '#3fbf4a' },
   { name: 'MORADO', css: '#9b4dff' }, { name: 'NARANJA', css: '#ff8c1a' }, { name: 'CIAN', css: '#2ad4d4' },
   { name: 'ROSA', css: '#ff4fa3' }, { name: 'AMARILLO', css: '#ffd21a' }, { name: 'BLANCO', css: '#e8ecf5' },
-  { name: 'MARRÓN', css: '#a8683a' }
+  { name: 'MARRÓN', css: '#a8683a' }, { name: 'TURQUESA', css: '#28d8c5' }, { name: 'VIOLETA', css: '#ad75ff' }
 ];
 const TEAM_INFO = [
-  { name: 'ALFA', css: '#33c8ff', hex: 0x33c8ff, bullet: 0x66e0ff },
-  { name: 'OMEGA', css: '#ff4a4a', hex: 0xff4a4a, bullet: 0xff7a3a }
+  { name: 'OMEGA', css: '#328bff', hex: 0x328bff, bullet: 0x68aaff },
+  { name: 'BETA', css: '#ff4545', hex: 0xff4545, bullet: 0xff7777 },
+  { name: 'ALFA', css: '#ffd52e', hex: 0xffd52e, bullet: 0xffe77a },
+  { name: 'ENIGMA', css: '#35d46b', hex: 0x35d46b, bullet: 0x78ed9c }
 ];
-// Posiciones de inicio para la vista previa de los menús (el jugador es el primero)
-const HOMES = [[0, 23, 0], [-17, -20, 0], [14, 17.5, 0], [0, -15, 1.5], [22, -18, 0], [-23, 14, 0], [8, -24, 0],
-  [-22, -4, 0], [6, 12, 0], [-8, -17, 0]];
+// Posiciones de inicio: 12 puntos distribuidos por el mapa.
+const HOMES = [
+  [0, 23, 0], [-17, -20, 0], [14, 17.5, 0], [0, -15, 1.5],
+  [22, -18, 0], [-23, 14, 0], [8, -24, 0], [-22, -4, 0],
+  [6, 12, 0], [-8, -17, 0], [23, 5, 0], [-4, 24, 0]
+];
 
 const IDLE = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: false };
 const DEADA = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: true };
@@ -1494,7 +1499,7 @@ class Enemy {
 }
 
 const enemies = [];
-for (let i = 0; i < 9; i++) enemies.push(new Enemy(i, CHAR_ENEMY[i], HOMES[i + 1]));
+for (let i = 0; i < 11; i++) enemies.push(new Enemy(i, CHAR_ENEMY[i % CHAR_ENEMY.length], HOMES[i + 1]));
 fighters.push(P);
 for (let i = 0; i < enemies.length; i++) fighters.push(enemies[i]);
 
@@ -1765,8 +1770,8 @@ function updateBoard() {
   const list = standings();
   let h = '';
   if (match.teams) {
-    h += '<div class="tm"><span style="color:' + TEAM_INFO[0].css + '">' + TEAM_INFO[0].name + ' ' + teamScore(0) + '</span>' +
-         '<span style="color:' + TEAM_INFO[1].css + '">' + TEAM_INFO[1].name + ' ' + teamScore(1) + '</span></div>';
+    h += '<div class="tm teams-summary">' + Array.from({ length: match.teamCount }, (_, t) =>
+      '<span style="color:' + TEAM_INFO[t].css + '">' + TEAM_INFO[t].name + ' ' + teamScore(t) + '</span>').join('') + '</div>';
   }
   for (let i = 0; i < list.length; i++) {
     const f = list[i];
@@ -1820,11 +1825,18 @@ function requestLock() {
 }
 
 // Vista previa de los personajes elegidos (menús)
+function assignTeamSlots(total, sizes) {
+  const teams = [];
+  for (let t = 0; t < sizes.length; t++) for (let j = 0; j < sizes[t]; j++) teams.push(t);
+  while (teams.length < total) teams.push(0);
+  return teams.slice(0, total);
+}
 function applyPreview() {
   const n = setup.total;
+  const teamSlots = assignTeamSlots(n, setup.teamSizes);
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i], on = i < n, h = HOMES[i];
-    f.active = on; f.team = i % 2; f.alive = true; f.kills = 0; f.deaths = 0;
+    f.active = on; f.team = teamSlots[i] || 0; f.alive = true; f.kills = 0; f.deaths = 0;
     f.ch.root.visible = on;
     f.ch.marker.material.color.setHex(TEAM_INFO[f.team].hex);
     f.ch.marker.visible = on && setup.teams;
@@ -1836,15 +1848,16 @@ function applyPreview() {
       f.spawn = { x: h[0], z: h[1], y: h[2] }; f.reset(); f.yaw = yaw; f.sync();
     }
   }
-  match.teams = setup.teams; match.timeLeft = MATCH_TIME;
+  match.teams = setup.teams; match.teamCount = setup.teamCount; match.teamSizes = setup.teamSizes.slice(); match.timeLeft = MATCH_TIME;
 }
 
 function startMatch() {
   Snd.init();
-  match.total = setup.total; match.teams = setup.teams; match.timeLeft = MATCH_TIME; lastSec = -1;
+  match.total = setup.total; match.teams = setup.teams; match.teamCount = setup.teamCount; match.teamSizes = setup.teamSizes.slice(); match.timeLeft = MATCH_TIME; lastSec = -1;
+  const teamSlots = assignTeamSlots(match.total, match.teamSizes);
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i];
-    f.active = i < match.total; f.ch.root.visible = f.active; f.team = i % 2; f.kills = 0; f.deaths = 0; f.alive = false;
+    f.active = i < match.total; f.ch.root.visible = f.active; f.team = teamSlots[i] || 0; f.kills = 0; f.deaths = 0; f.alive = false;
     f.ch.marker.material.color.setHex(TEAM_INFO[f.team].hex);
     f.ch.marker.visible = f.active && match.teams;
     if (i === 0) f.bcolor = 0xfff060;
@@ -1876,16 +1889,18 @@ function startMatch() {
   el.hud.classList.remove('hidden');
   updateHud(true); updateBoard();
   requestLock();
-  showMsg(match.teams ? 'EQUIPO ' + TEAM_INFO[0].name + ': ¡MÁS KILLS QUE ' + TEAM_INFO[1].name + '!' : '¡MÁS KILLS QUE NADIE!', 2.4);
+  showMsg(match.teams ? '¡' + match.teamCount + ' EQUIPOS: A POR LA VICTORIA!' : '¡MÁS KILLS QUE NADIE!', 2.4);
 }
 
 function computeResult() {
   const list = standings();
   if (match.teams) {
-    const a = teamScore(0), b = teamScore(1);
-    if (a === b) return { kind: 'draw', text: 'Empate entre equipos: ' + a + ' - ' + b };
-    const w = a > b ? 0 : 1;
-    return { kind: w === 0 ? 'win' : 'lose', text: 'Gana el equipo ' + TEAM_INFO[w].name + ' (' + a + ' - ' + b + ')' };
+    const scores = Array.from({ length: match.teamCount }, (_, t) => ({ team: t, score: teamScore(t) }));
+    const top = Math.max(...scores.map(x => x.score));
+    const winners = scores.filter(x => x.score === top);
+    if (winners.length > 1) return { kind: 'draw', text: 'Empate entre ' + winners.map(x => TEAM_INFO[x.team].name).join(', ') + ' (' + top + ' kills)' };
+    const w = winners[0].team;
+    return { kind: P.team === w ? 'win' : 'lose', text: 'Gana el equipo ' + TEAM_INFO[w].name + ' con ' + top + ' kills' };
   }
   const top = list[0].kills, tied = list.filter(f => f.kills === top);
   if (tied.length > 1) return { kind: P.kills === top ? 'draw' : 'lose', text: 'Empate a ' + top + ' kills: ' + tied.map(f => f.name).join(', ') };
@@ -1925,19 +1940,67 @@ function goTitle() {
 function goSetup() { state = 'setup'; applyPreview(); showScreen('setup'); }
 
 function wireUI() {
+  const teamConfig = $('team-config');
+  const distribution = $('team-distribution');
+  function normalizeTeamSizes() {
+    const n = setup.total, count = setup.teamCount;
+    const sizes = [0, 0, 0, 0];
+    for (let i = 0; i < count; i++) sizes[i] = Math.floor(n / count) + (i < n % count ? 1 : 0);
+    setup.teamSizes = sizes;
+  }
+  function renderTeamSizes() {
+    distribution.innerHTML = '';
+    for (let i = 0; i < setup.teamCount; i++) {
+      const row = document.createElement('label');
+      row.className = 'team-size-row';
+      row.innerHTML = '<span style="color:' + TEAM_INFO[i].css + '">' + TEAM_INFO[i].name + '</span><select data-team-size="' + i + '">' +
+        Array.from({length: setup.total + 1}, (_, n) => '<option value="' + n + '"' + (n === setup.teamSizes[i] ? ' selected' : '') + '>' + n + '</option>').join('') +
+        '</select>';
+      distribution.appendChild(row);
+    }
+  }
+  function validateTeams() {
+    const sum = setup.teamSizes.slice(0, setup.teamCount).reduce((a, b) => a + b, 0);
+    const valid = sum === setup.total && setup.teamSizes[0] >= 1 && setup.teamSizes.slice(0, setup.teamCount).every(n => n >= 1);
+    $('team-validation').textContent = valid
+      ? 'Distribución correcta: ' + sum + ' de ' + setup.total + ' personajes. Tú formas parte de OMEGA.'
+      : 'La suma debe ser ' + setup.total + '. Cada equipo debe tener al menos 1 miembro y OMEGA debe incluirte.';
+    $('team-validation').style.color = valid ? '#65e58a' : '#ff8a8a';
+    $('btn-start').disabled = setup.teams && !valid;
+    $('btn-start').style.opacity = setup.teams && !valid ? '0.45' : '1';
+    return valid;
+  }
   const markSel = () => {
     document.querySelectorAll('#opt-total .opt').forEach(b => b.classList.toggle('sel', +b.dataset.total === setup.total));
     document.querySelectorAll('#opt-mode .opt').forEach(b => b.classList.toggle('sel', (b.dataset.teams === '1') === setup.teams));
+    document.querySelectorAll('#opt-team-count .opt').forEach(b => b.classList.toggle('sel', +b.dataset.teamCount === setup.teamCount));
+    teamConfig.hidden = !setup.teams;
     $('mode-desc').textContent = setup.teams
-      ? 'Dos equipos (ALFA y OMEGA) con el mismo número de jugadores. Siempre hay fuego amigo y matar a un compañero no suma. Tú juegas en ALFA.'
+      ? 'Elige 2, 3 o 4 equipos y asigna manualmente sus miembros. El jugador humano siempre pertenece a OMEGA. El fuego amigo no suma kills.'
       : 'Todos contra todos: cada jugador va por su cuenta y gana quien consiga más kills.';
+    renderTeamSizes();
+    validateTeams();
   };
-  document.querySelectorAll('#opt-total .opt').forEach(b => b.addEventListener('click', () => { setup.total = +b.dataset.total; markSel(); applyPreview(); }));
-  document.querySelectorAll('#opt-mode .opt').forEach(b => b.addEventListener('click', () => { setup.teams = b.dataset.teams === '1'; markSel(); applyPreview(); }));
+  document.querySelectorAll('#opt-total .opt').forEach(b => b.addEventListener('click', () => {
+    setup.total = +b.dataset.total; normalizeTeamSizes(); markSel(); applyPreview();
+  }));
+  document.querySelectorAll('#opt-mode .opt').forEach(b => b.addEventListener('click', () => {
+    setup.teams = b.dataset.teams === '1'; markSel(); applyPreview();
+  }));
+  document.querySelectorAll('#opt-team-count .opt').forEach(b => b.addEventListener('click', () => {
+    setup.teamCount = +b.dataset.teamCount; normalizeTeamSizes(); markSel(); applyPreview();
+  }));
+  distribution.addEventListener('change', e => {
+    const t = e.target.dataset.teamSize;
+    if (t === undefined) return;
+    setup.teamSizes[+t] = +e.target.value;
+    validateTeams();
+  });
+  normalizeTeamSizes();
   markSel();
   $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
   $('btn-back').addEventListener('click', goTitle);
-  $('btn-start').addEventListener('click', startMatch);
+  $('btn-start').addEventListener('click', () => { if (!setup.teams || validateTeams()) startMatch(); });
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
   $('btn-quit').addEventListener('click', goTitle);
   $('btn-again').addEventListener('click', startMatch);
