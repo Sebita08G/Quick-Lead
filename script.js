@@ -1442,7 +1442,7 @@ class Enemy {
         faceYaw = Math.atan2(dx, dz);
         const canFire = this.reloadT<=0&&this.mag>0&&this.reactT<=0&&this.shootCd<=0&&this.stabT<0&&!stunned&&Math.abs(angDiff(this.yaw,faceYaw))<0.6;
         if(this.reloadT>0){this.setV(0,0,dt);}
-        else if(this.mag<=0&&this.reserve<=0){const supply=closestAmmoDrop(this);if(supply)this.goTo(supply.drop.x,supply.drop.z,stunned?0:6.2,dt);else this.setV(0,0,dt);}
+        else if(this.mag<=0&&this.reserve<=0&&dist>=2.5){const supply=closestAmmoDrop(this);if(supply)this.goTo(supply.drop.x,supply.drop.z,stunned?0:6.2,dt);else this.setV(0,0,dt);}
         else if (dist < 2.5) {
           // A distancia de contacto, prioriza el cuchillo: mata de un solo impacto.
           this.setV(0, 0, dt);
@@ -1465,7 +1465,7 @@ class Enemy {
           if (canFire) this.fire(tgt, dist);
         }
         // Fuego recibido o exposición prolongada: busca una cobertura (siempre que el enemigo no esté encima)
-        if (dist >= 5.5 && this.coverCd <= 0) {
+        if (dist >= 5.5 && this.mag > 0 && this.coverCd <= 0) {
           this.expT += dt;
           if (this.hp <= 1 || (this.threatT > 0 && (this.hp < 3 || this.expT > 0.8)) || this.expT > this.burstMax) {
             this.enterCover(tgt, this.aggr ? 0.5 : 0.1, this.hp <= 1 ? 2 : 1);
