@@ -207,3 +207,9 @@ kbd { background: #1d2447; border: 2px solid #4a5aa0; padding: 1px 6px; font-fam
 #reload-fill{width:0;height:100%;background:var(--cyan);transition:width .05s linear}
 #reload-label{min-height:14px;margin-top:3px;color:var(--cyan);font-size:10px;letter-spacing:1px}
 @media(max-width:700px){#panel-ammo{left:12px;bottom:112px;min-width:150px;padding:6px 9px}}
+
+
+/* ---------- Selector de escenarios ---------- */
+.map-select { width:100%; padding:11px 12px; color:#e8f0ff; background:#141b31; border:2px solid var(--cyan); box-shadow:3px 3px 0 #000; font: bold 13px 'Courier New',monospace; letter-spacing:1px; outline:none; }
+.map-select:focus { border-color:var(--yel); }
+.map-select option { background:#141b31; color:#e8f0ff; }
