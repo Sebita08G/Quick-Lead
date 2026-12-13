@@ -774,6 +774,226 @@ const WP_RAW = [[-17, -18], [-17, -6], [-4, -8], [0, 6], [0, -2], [-12, 10], [12
   [-8, -24], [0, 22], [24, 0], [-24, -8], [13, 11], [20, 11], [16, 17.5], [-4, 14], [6, 10], [-8, 4], [8, 4], [8, 16], [-14, 2]];
 const WP = WP_RAW.filter(w => !blockedAt(w[0], w[1], 0.6, 0));
 
+/* ------------------------------------------------ NAVEGACIÓN Y COBERTURAS */
+// Rejilla de navegación (celdas de 1 m) + A* con suavizado de ruta, y una lista precalculada
+// de puntos de cobertura (puntos libres pegados a muros, cajas, contenedores y columnas).
+const NAV = { cs: 1.0, n: 54, o: -27, walk: null };
+NAV.walk = new Uint8Array(NAV.n * NAV.n);
+for (let iz = 0; iz < NAV.n; iz++) for (let ix = 0; ix < NAV.n; ix++) {
+  const x = NAV.o + (ix + 0.5) * NAV.cs, z = NAV.o + (iz + 0.5) * NAV.cs;
+  NAV.walk[iz * NAV.n + ix] = blockedAt(x, z, 0.5, 0) ? 0 : 1;
+}
+const navG = new Float32Array(NAV.n * NAV.n), navPar = new Int32Array(NAV.n * NAV.n);
+const navSeen = new Uint32Array(NAV.n * NAV.n), navDone = new Uint32Array(NAV.n * NAV.n);
+let navStamp = 0;
+const heapI = [], heapF = [];
+function heapPush(i, f) {
+  let k = heapI.length; heapI.push(i); heapF.push(f);
+  while (k > 0) {
+    const p = (k - 1) >> 1;
+    if (heapF[p] <= heapF[k]) break;
+    let t = heapF[p]; heapF[p] = heapF[k]; heapF[k] = t;
+    t = heapI[p]; heapI[p] = heapI[k]; heapI[k] = t; k = p;
+  }
+}
+function heapPop() {
+  const top = heapI[0], li = heapI.pop(), lf = heapF.pop();
+  if (heapI.length) {
+    heapI[0] = li; heapF[0] = lf;
+    let k = 0; const n = heapI.length;
+    for (;;) {
+      let l = k * 2 + 1, r = l + 1, m = k;
+      if (l < n && heapF[l] < heapF[m]) m = l;
+      if (r < n && heapF[r] < heapF[m]) m = r;
+      if (m === k) break;
+      let t = heapF[m]; heapF[m] = heapF[k]; heapF[k] = t;
+      t = heapI[m]; heapI[m] = heapI[k]; heapI[k] = t; k = m;
+    }
+  }
+  return top;
+}
+function navCell(x, z) {
+  const n = NAV.n;
+  let ix = clamp(Math.floor((x - NAV.o) / NAV.cs), 0, n - 1), iz = clamp(Math.floor((z - NAV.o) / NAV.cs), 0, n - 1);
+  if (NAV.walk[iz * n + ix]) return iz * n + ix;
+  // celda no transitable: busca la más cercana
+  for (let r = 1; r <= 4; r++) {
+    let best = -1, bd = 1e9;
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+      const jx = ix + dx, jz = iz + dz;
+      if (jx < 0 || jz < 0 || jx >= n || jz >= n || !NAV.walk[jz * n + jx]) continue;
+      const cx = NAV.o + (jx + 0.5) * NAV.cs, cz = NAV.o + (jz + 0.5) * NAV.cs, d = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+      if (d < bd) { bd = d; best = jz * n + jx; }
+    }
+    if (best >= 0) return best;
+  }
+  return -1;
+}
+function lineClear(x0, z0, x1, z1) {
+  const d = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(d / 0.5));
+  for (let i = 1; i <= n; i++) {
+    const t = i / n;
+    if (blockedAt(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, 0.46, 0)) return false;
+  }
+  return true;
+}
+// Devuelve una lista de puntos {x,z} desde (sx,sz) hasta (gx,gz) rodeando los obstáculos
+function findPath(sx, sz, gx, gz) {
+  const n = NAV.n, direct = [{ x: gx, z: gz }];
+  const s = navCell(sx, sz), g = navCell(gx, gz);
+  if (s < 0 || g < 0) return direct;
+  if (lineClear(sx, sz, gx, gz)) return direct;
+  navStamp++;
+  heapI.length = 0; heapF.length = 0;
+  navG[s] = 0; navSeen[s] = navStamp; navPar[s] = -1;
+  const gix = g % n, giz = (g / n) | 0;
+  heapPush(s, 0);
+  let found = false, iter = 0;
+  while (heapI.length && iter++ < 6000) {
+    const cur = heapPop();
+    if (navDone[cur] === navStamp) continue;
+    navDone[cur] = navStamp;
+    if (cur === g) { found = true; break; }
+    const cx = cur % n, cz = (cur / n) | 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const jx = cx + dx, jz = cz + dz;
+      if (jx < 0 || jz < 0 || jx >= n || jz >= n) continue;
+      const j = jz * n + jx;
+      if (!NAV.walk[j] || navDone[j] === navStamp) continue;
+      if (dx && dz && (!NAV.walk[cz * n + jx] || !NAV.walk[jz * n + cx])) continue;   // sin cortar esquinas
+      const ng = navG[cur] + (dx && dz ? 1.4142 : 1);
+      if (navSeen[j] !== navStamp || ng < navG[j]) {
+        navSeen[j] = navStamp; navG[j] = ng; navPar[j] = cur;
+        const hx = Math.abs(jx - gix), hz = Math.abs(jz - giz);
+        heapPush(j, ng + (hx + hz) + (1.4142 - 2) * Math.min(hx, hz));
+      }
+    }
+  }
+  if (!found) return direct;
+  const pts = [];
+  for (let c = g; c >= 0; c = navPar[c]) pts.push({ x: NAV.o + ((c % n) + 0.5) * NAV.cs, z: NAV.o + (((c / n) | 0) + 0.5) * NAV.cs });
+  pts.reverse();
+  pts[pts.length - 1] = { x: gx, z: gz };
+  // Suavizado: salta a la última celda visible en línea recta
+  const out = [];
+  let cx = sx, cz = sz, i = 0;
+  while (i < pts.length) {
+    let j = pts.length - 1;
+    while (j > i && !lineClear(cx, cz, pts[j].x, pts[j].z)) j--;
+    out.push(pts[j]); cx = pts[j].x; cz = pts[j].z; i = j + 1;
+  }
+  return out;
+}
+function pathLen(sx, sz, path) {
+  let l = 0, x = sx, z = sz;
+  for (let i = 0; i < path.length; i++) { l += Math.hypot(path[i].x - x, path[i].z - z); x = path[i].x; z = path[i].z; }
+  return l;
+}
+
+// Puntos de cobertura: libres, a menos de 1.5 m de un obstáculo alto. (nx,nz) apunta hacia el obstáculo.
+const COVER = [];
+for (let x = -25.5; x <= 25.5; x += 0.75) for (let z = -25.5; z <= 25.5; z += 0.75) {
+  if (blockedAt(x, z, 0.5, 0)) continue;
+  let bd = 1e9, bc = null, bx = 0, bz = 0;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i]; if (c.top < 1.0) continue;
+    const cx = clamp(x, c.x0, c.x1), cz = clamp(z, c.z0, c.z1), d = Math.hypot(x - cx, z - cz);
+    if (d < bd) { bd = d; bc = c; bx = cx; bz = cz; }
+  }
+  if (!bc || bd > 1.5 || bd < 1e-6) continue;
+  COVER.push({ x: x, z: z, y: groundAt(x, z, 0, 0.4), nx: (bx - x) / bd, nz: (bz - z) / bd, nh: bc.top });
+}
+// Calidad de la cobertura de un punto frente a un tirador: 2 = oculto del todo, 1 = solo cuerpo (la cabeza asoma), 0 = expuesto
+const COVER_H = [0.45, 1.0, 1.55];
+function coverQuality(c, tx, ty, tz) {
+  const a = rayWorld(tx, ty, tz, c.x, c.y + COVER_H[0], c.z) <= 1;
+  const b = rayWorld(tx, ty, tz, c.x, c.y + COVER_H[1], c.z) <= 1;
+  if (!a || !b) return 0;
+  return rayWorld(tx, ty, tz, c.x, c.y + COVER_H[2], c.z) <= 1 ? 2 : 1;
+}
+function coverTaken(c, who) {
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i]; if (e === who || !e.active || !e.alive) continue;
+    if (e.state === 'cover' && e.cvC && Math.hypot(e.cvC.x - c.x, e.cvC.z - c.z) < 1.4) return true;
+    if (Math.hypot(e.x - c.x, e.z - c.z) < 1.0) return true;
+  }
+  return false;
+}
+// Elige el mejor punto de cobertura para "bot" frente a la amenaza "th" ({x,y,z}).
+// adv (0..1): cuánto prefiere avanzar hacia la amenaza (cobertura a cobertura). minQ: calidad mínima.
+function chooseCover(bot, th, adv, minQ) {
+  const bx = bot.x, bz = bot.z, ty = (th.y || 0) + 1.5;
+  const dBT = Math.hypot(th.x - bx, th.z - bz);
+  // Otros enemigos cercanos que también podrían ver el punto elegido
+  const others = [];
+  for (let i = 0; i < fighters.length; i++) {
+    const f = fighters[i];
+    if (f === bot || f === th || !f.active || !f.alive || !isEnemyOf(bot, f)) continue;
+    const d = Math.hypot(f.x - bx, f.z - bz);
+    if (d < 32) others.push({ f: f, d: d });
+  }
+  others.sort((a, b) => a.d - b.d); others.length = Math.min(others.length, 3);
+  const cand = [];
+  for (let i = 0; i < COVER.length; i++) {
+    const c = COVER[i];
+    const dB = Math.hypot(c.x - bx, c.z - bz); if (dB > 20) continue;
+    const dT = Math.hypot(c.x - th.x, c.z - th.z); if (dT < 5) continue;
+    if (((th.x - c.x) * c.nx + (th.z - c.z) * c.nz) / dT < 0.15) continue;   // el obstáculo no queda hacia la amenaza
+    const q = coverQuality(c, th.x, ty, th.z);
+    if (q < minQ || q < 1) continue;
+    if (coverTaken(c, bot)) continue;
+    let pen = 0;
+    for (let k = 0; k < others.length; k++) {
+      const o = others[k].f;
+      if (rayWorld(o.x, o.y + 1.5, o.z, c.x, c.y + 1.0, c.z) > 1) pen += 3;      // otro enemigo vería este punto
+    }
+    cand.push({ c: c, q: q, dB: dB, sc: q * 8 - pen - dB * 0.6 + adv * (dBT - dT) * 0.35 - (dT > 32 ? (dT - 32) * 0.15 : 0) });
+  }
+  if (!cand.length) return null;
+  cand.sort((a, b) => b.sc - a.sc);
+  let best = null, bs = -1e9;
+  for (let i = 0; i < Math.min(4, cand.length); i++) {
+    const k = cand[i];
+    let s = k.sc;
+    // Exposición del trayecto: cuántos puntos de la ruta ve la amenaza
+    const path = findPath(bx, bz, k.c.x, k.c.z);
+    let px = bx, pz = bz, exp = 0, tot = 0;
+    for (let j = 0; j < path.length; j++) {
+      for (let f = 0.25; f < 1; f += 0.5) {
+        const sx = px + (path[j].x - px) * f, sz = pz + (path[j].z - pz) * f;
+        tot++; if (rayWorld(th.x, ty, th.z, sx, bot.y + 1.0, sz) > 1) exp++;
+      }
+      px = path[j].x; pz = path[j].z;
+    }
+    s -= (tot ? exp / tot : 0) * 6;
+    if (pathLen(bx, bz, path) > k.dB * 1.8 + 6) s -= 8;
+    if (s > bs) { bs = s; best = { c: k.c, path: path }; }
+  }
+  return best;
+}
+// Posición cercana a la cobertura desde la que se ve a la amenaza (para asomarse a disparar)
+function findPeek(c, th) {
+  let best = null, bd = 1e9;
+  const ty = (th.y || 0) + 1.2;
+  for (let dz = -3.5; dz <= 3.5; dz += 0.5) for (let dx = -3.5; dx <= 3.5; dx += 0.5) {
+    const d = Math.hypot(dx, dz); if (d > 3.6 || d < 0.4) continue;
+    const x = c.x + dx, z = c.z + dz;
+    if (blockedAt(x, z, 0.5, 0)) continue;
+    if (rayWorld(x, c.y + 1.45, z, th.x, ty, th.z) <= 1) continue;     // no ve a la amenaza
+    if (!lineClear(c.x, c.z, x, z)) continue;
+    if (d < bd) { bd = d; best = { x: x, z: z }; }
+  }
+  return best;
+}
+let navBudget = 4;   // presupuesto de cálculos de ruta/cobertura por fotograma (evita picos de CPU)
+function distPtSeg(px, py, pz, ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz || 1;
+  const t = clamp(((px - ax) * dx + (py - ay) * dy + (pz - az) * dz) / l2, 0, 1);
+  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t), pz - (az + dz * t));
+}
+
 function rayPlayer(ax, ay, az, bx, by, bz) {
   const dx = bx - ax, dy = by - ay, dz = bz - az;
   const h = 1.9 - P.crouch * 0.55;
@@ -799,9 +1019,10 @@ function rayFighters(ax, ay, az, bx, by, bz, exclude) {
     const lx = ax - e.x, lz = az - e.z, ly = ay - e.y;
     const ox = lx * c - lz * s, oz = lx * s + lz * c;
     const ddx = dx * c - dz * s, ddz = dx * s + dz * c;
+    const cd = 0.28 * e.ch.crouch;      // agachado: el cuerpo baja y la cobertura baja protege más
     for (let k = 0; k < PARTS.length; k++) {
       const p = PARTS[k];
-      const t = segBox(ox, ly, oz, ddx, dy, ddz, p[1], p[2], p[3], p[4], p[5], p[6]);
+      const t = segBox(ox, ly, oz, ddx, dy, ddz, p[1], p[0] === 'leg' ? p[2] : p[2] - cd, p[3], p[4], p[5] - cd, p[6]);
       if (t >= 0 && (!best || t < best.t - 1e-6)) best = { t: t, f: e, part: p[0] };
     }
   }
@@ -911,6 +1132,10 @@ class Enemy {
     this.avoidT = 0; this.avoidSide = Math.random() < 0.5 ? 1 : -1; this.searchT = 0; this.aggr = Math.random() < 0.6;
     this.atCover = false; this.sees = false; this.tgt = null; this.lastTgt = null; this.scanT = rnd(0, 0.15);
     this.deadT = 0; this.invT = 1.5; this.crouch = 0;
+    this.path = null; this.pi = 0; this.pgx = 0; this.pgz = 0; this.pathT = 0; this.repath = false;
+    this.threatT = 0; this.threatSrc = null; this.expT = 0; this.burstMax = rnd(1.6, 3.2);
+    this.cvC = null; this.cvT = null; this.cvPhase = 'move'; this.cvTimer = 0; this.cvBurst = 0; this.cvPeek = null;
+    this.cvCycles = 0; this.cvFail = 0; this.exposedT = 0; this.peekWait = 0;
     this.ch.revive();
     resolveCircle(this);
     this.sync();
@@ -971,30 +1196,110 @@ class Enemy {
     const w = WP[(Math.random() * WP.length) | 0];
     return { x: w[0], z: w[1] };
   }
-  findCover(th) {
-    let best = null, bd = 1e9;
-    const ey = th.y + 1.6;
-    for (let k = 0; k < 12; k++) {
-      for (let r = 3; r <= 9; r += 3) {
-        const a = k * Math.PI / 6 + rnd(-0.2, 0.2);
-        const cx = this.x + Math.sin(a) * r, cz = this.z + Math.cos(a) * r;
-        if (Math.abs(cx) > BOUND - 1 || Math.abs(cz) > BOUND - 1 || !this.free(cx, cz)) continue;
-        if (rayWorld(th.x, ey, th.z, cx, this.y + 1.0, cz) <= 1 && r < bd) { bd = r; best = { x: cx, z: cz }; }
+  // Ir a un punto siguiendo una ruta A* alrededor de muros y obstáculos
+  goTo(x, z, speed, dt) {
+    const moved = Math.hypot(x - this.pgx, z - this.pgz) > 2.0;
+    if (!this.path || (moved && this.pathT <= 0) || (this.repath && this.pathT <= 0)) {
+      if (navBudget > 0) {
+        navBudget--;
+        this.path = findPath(this.x, this.z, x, z); this.pi = 0; this.pgx = x; this.pgz = z; this.pathT = 0.5; this.repath = false;
+      } else if (!this.path) { this.path = [{ x: x, z: z }]; this.pi = 0; this.pgx = x; this.pgz = z; this.pathT = 0.1; }
+    }
+    const p = this.path;
+    while (this.pi < p.length - 1 && Math.hypot(p[this.pi].x - this.x, p[this.pi].z - this.z) < 0.8) this.pi++;
+    this.steer(p[this.pi].x, p[this.pi].z, speed, dt);
+  }
+
+  // ---- Coberturas: ir a un punto protegido, esperar, asomarse a disparar una ráfaga y volver ----
+  enterCover(th, adv, minQ) {
+    if (!th || this.coverCd > 0) return false;
+    if (navBudget < 3) return false;          // se reintenta en el siguiente fotograma
+    navBudget -= 3;
+    this.coverCd = 1.0;                       // evita recalcular en cada fotograma
+    const r = chooseCover(this, th, adv, minQ);
+    if (!r) return false;
+    this.state = 'cover'; this.cvC = r.c; this.cvT = { x: th.x, y: th.y || 0, z: th.z };
+    this.cvPhase = 'move'; this.cvTimer = 0; this.cvCycles = 0; this.cvFail = 0; this.cvPeek = null; this.exposedT = 0;
+    this.stateT = 0; this.atCover = false; this.expT = 0;
+    this.path = r.path; this.pi = 0; this.pgx = r.c.x; this.pgz = r.c.z; this.pathT = 0.5;
+    return true;
+  }
+  leaveCover(hunt) {
+    this.state = 'combat'; this.atCover = false; this.cvC = null; this.cvPeek = null; this.path = null;
+    this.coverCd = rnd(2, 4); this.expT = 0; this.burstMax = rnd(1.6, 3.2);
+    this.reactT = Math.min(this.reactT, rnd(0.1, 0.25));
+    if (hunt && this.cvT) this.setLk(this.cvT.x, this.cvT.z);
+  }
+  updateCover(dt, see, tgt, dist, stunned) {
+    let face = null;
+    const C = this.cvC;
+    if (see) { this.cvT.x = tgt.x; this.cvT.y = tgt.y; this.cvT.z = tgt.z; }
+    if (see && dist < 5.5) { this.leaveCover(false); return null; }          // enemigo encima: a cuchillo
+    if (!C || this.stateT > 30) { this.leaveCover(true); return null; }
+    const dC = Math.hypot(C.x - this.x, C.z - this.z);
+    const ph = this.cvPhase;
+    if (ph === 'move' || ph === 'back') {
+      this.atCover = false;
+      if (dC < 0.6) {
+        this.cvPhase = 'hide'; this.exposedT = 0; this.setV(0, 0, dt);
+        this.cvTimer = this.hp <= 1 ? rnd(1.4, 2.6) : rnd(0.5, 1.3);
+      } else {
+        this.goTo(C.x, C.z, stunned ? 0 : 6.6, dt);
+        if (this.stateT > 12) this.leaveCover(true);
+      }
+    } else if (ph === 'hide') {
+      this.atCover = true; this.setV(0, 0, dt);
+      face = Math.atan2(this.cvT.x - this.x, this.cvT.z - this.z);
+      if (see) {
+        // Desde aquí ve al enemigo: la cobertura no sirve, busca otra mejor
+        this.exposedT += dt;
+        if (this.exposedT > 0.4) { this.coverCd = 0; if (!this.enterCover(tgt, 0.3, 2)) this.leaveCover(false); return null; }
+      } else this.exposedT = Math.max(0, this.exposedT - dt);
+      this.cvTimer -= dt;
+      if (this.cvTimer <= 0) {
+        if (this.hp <= 1 && this.cvCycles >= 2) { this.leaveCover(true); return null; }
+        // Avance táctico: salta a otra cobertura más cercana al enemigo
+        if (this.cvCycles >= 1 && this.aggr && this.hp > 1 && Math.random() < 0.5) {
+          this.coverCd = 0; if (this.enterCover(this.cvT, 1, 2)) return null;
+        }
+        this.cvPeek = findPeek(C, this.cvT);
+        if (!this.cvPeek) {
+          if (++this.cvFail >= 2) { this.leaveCover(true); return null; }
+          this.cvTimer = rnd(0.6, 1.2);
+        } else {
+          this.cvPhase = 'peek'; this.cvBurst = rnd(0.7, 1.2); this.exposedT = 0; this.peekWait = 0;
+          this.atCover = false; this.path = null; this.reactT = Math.min(this.reactT, rnd(0.12, 0.3));
+        }
+      }
+    } else if (ph === 'peek') {
+      this.atCover = false;
+      const pk = this.cvPeek, dP = pk ? Math.hypot(pk.x - this.x, pk.z - this.z) : 0;
+      if (see) {
+        face = Math.atan2(tgt.x - this.x, tgt.z - this.z);
+        this.setV(0, 0, dt);                   // se planta y dispara
+        if (this.reactT <= 0 && this.shootCd <= 0 && this.stabT < 0 && !stunned && Math.abs(angDiff(this.yaw, face)) < 0.6) {
+          this.fire(tgt, dist);
+          this.cvBurst -= 0.09;
+        }
+        this.cvBurst -= dt;
+        if (this.cvBurst <= 0) { this.cvPhase = 'back'; this.cvCycles++; this.path = null; }
+      } else if (dP > 0.5) {
+        this.goTo(pk.x, pk.z, stunned ? 0 : 4.8, dt);
+      } else {
+        this.setV(0, 0, dt); this.peekWait += dt;
+        if (this.peekWait > 0.7) {      // el enemigo ya no está ahí
+          this.cvPhase = 'back'; this.cvCycles++; this.path = null;
+          if (++this.cvFail >= 2) { this.leaveCover(true); return null; }
+        }
       }
     }
-    return best;
-  }
-  startCover(th) {
-    if (this.coverCd > 0 || !th) return;
-    const c = this.findCover(th);
-    if (c) { this.state = 'cover'; this.coverPt = c; this.coverT = rnd(1.6, 3); this.stateT = 0; this.atCover = false; }
-    this.coverCd = 6;
+    return face;
   }
   fire(f, dist) {
     const m = this.ch.getMuzzle(tmpV);
     // Puntería exacta: apunta al centro de la cabeza o del torso (al azar) anticipando el movimiento
     const head = this.aimHead;
-    let ty = f.y + (head ? (f === P ? 1.55 - P.crouch * 0.5 : 1.46) : (f === P ? 0.78 - P.crouch * 0.25 : 0.75));
+    let ty = f.y + (head ? (f === P ? 1.55 - P.crouch * 0.5 : 1.46 - 0.28 * f.ch.crouch) : (f === P ? 0.78 - P.crouch * 0.25 : 0.75 - 0.28 * f.ch.crouch));
     const lead = Math.hypot(f.x - m.x, ty - m.y, f.z - m.z) / CFG.enemyBulletSpeed;
     const tx = f.x + (f.vx || 0) * lead, tz = f.z + (f.vz || 0) * lead;
     ty += (f.vy || 0) * lead;
@@ -1022,7 +1327,10 @@ class Enemy {
       if (this.state === 'patrol') { this.state = 'combat'; this.reactT = rnd(0.5, 1.5); }
     }
     if (this.hp <= 0) { this.die(head, att); return true; }
-    if (att && (this.hp === 1 || Math.random() < 0.25)) this.startCover(att);
+    if (this.state === 'cover') {
+      if (this.cvPhase === 'peek') { this.cvPhase = 'back'; this.cvCycles++; this.path = null; }   // herido al asomarse: se esconde
+      else if (this.cvPhase === 'hide') this.exposedT = 1;                                          // la cobertura falló
+    } else if (att && isEnemyOf(this, att) && (this.hp === 1 || Math.random() < 0.35)) this.enterCover(att, 0, 1);
     return false;
   }
   die(head, att) {
@@ -1055,7 +1363,7 @@ class Enemy {
     }
     this.coverCd -= dt; this.stabCd -= dt; this.shootCd -= dt; this.reactT -= dt; this.stun -= dt;
     this.shotSoundT -= dt; this.muzzleFxT -= dt;
-    this.avoidT -= dt; this.stateT += dt; this.invT -= dt;
+    this.avoidT -= dt; this.stateT += dt; this.invT -= dt; this.pathT -= dt; this.threatT -= dt;
     this.moving = false;
     ch.marker.visible = match.teams;
 
@@ -1071,12 +1379,17 @@ class Enemy {
       this.sawT = 0; this.setLk(tgt.x, tgt.z); this.lastTgt = tgt;
       if (this.state === 'patrol') { this.state = 'combat'; this.stateT = 0; }
       if (acq) {
-        this.reactT = rnd(0.5, 1.5);
+        this.reactT = this.state === 'cover' ? rnd(0.12, 0.3) : rnd(0.5, 1.5);   // en una emboscada ya espera al enemigo
         this.aimHead = Math.random() < 0.25; // 25% cabeza, 75% cuerpo
         this.shootCd = 0;
         this.stabCd = Math.min(this.stabCd, 0);
       }
-    } else this.sawT += dt;
+    } else { this.sawT += dt; this.expT = Math.max(0, this.expT - dt * 2); }
+
+    // Si le disparan desde lejos estando tranquilo, se pone en alerta
+    if (this.threatT > 0 && this.state === 'patrol' && this.threatSrc && this.threatSrc.alive) {
+      this.state = 'combat'; this.setLk(this.threatSrc.x, this.threatSrc.z); this.reactT = rnd(0.5, 1.5); this.stateT = 0;
+    }
 
     let faceYaw = null;
     const stunned = this.stun > 0;
@@ -1089,7 +1402,7 @@ class Enemy {
       } else {
         if (!this.wp) this.wp = this.pickWp();
         if (Math.hypot(this.wp.x - this.x, this.wp.z - this.z) < 1.4) { this.wp = null; this.idleT = rnd(0.4, 1.6); }
-        else this.steer(this.wp.x, this.wp.z, stunned ? 0 : 3.0, dt);
+        else this.goTo(this.wp.x, this.wp.z, stunned ? 0 : 3.0, dt);
       }
     } else if (this.state === 'combat') {
       if (!see && this.sawT > 8 && !this.hasLk) { this.state = 'patrol'; this.wp = null; }
@@ -1106,7 +1419,7 @@ class Enemy {
           // Si el rival está cerca, corre hacia él y NO dispara: busca rematarlo con el cuchillo.
           this.steer(tgt.x, tgt.z, stunned ? 0 : 7.2, dt);
         } else {
-          if (dist > 19) this.steer(tgt.x, tgt.z, stunned ? 0 : 5.4, dt);
+          if (dist > 19) this.goTo(tgt.x, tgt.z, stunned ? 0 : 5.4, dt);
           else {
             this.strafeT -= dt;
             if (this.strafeT <= 0) { this.strafe = -this.strafe; this.strafeT = rnd(0.7, 1.8); }
@@ -1117,21 +1430,27 @@ class Enemy {
           }
           if (canFire) this.fire(tgt, dist);
         }
-        if (this.hp <= 1 && this.coverCd <= 0 && Math.random() < dt * 1.5) this.startCover(tgt);
+        // Fuego recibido o exposición prolongada: busca una cobertura (siempre que el enemigo no esté encima)
+        if (dist >= 5.5 && this.coverCd <= 0) {
+          this.expT += dt;
+          if (this.hp <= 1 || (this.threatT > 0 && (this.hp < 3 || this.expT > 0.8)) || this.expT > this.burstMax) {
+            this.enterCover(tgt, this.aggr ? 0.5 : 0.1, this.hp <= 1 ? 2 : 1);
+          }
+        }
       } else if (this.hasLk) {
-        this.steer(this.lk.x, this.lk.z, stunned ? 0 : 5.4, dt);
-        if (Math.hypot(this.lk.x - this.x, this.lk.z - this.z) < 1.8) { this.hasLk = false; this.searchT = rnd(1.5, 3); }
+        if (this.threatT > 0 && this.threatSrc && this.threatSrc.alive && this.coverCd <= 0 && this.enterCover(this.threatSrc, 0.2, 1)) {
+          // Le disparan desde un sitio que no ve: se protege primero
+        } else {
+          this.goTo(this.lk.x, this.lk.z, stunned ? 0 : 5.4, dt);
+          if (Math.hypot(this.lk.x - this.x, this.lk.z - this.z) < 1.8) { this.hasLk = false; this.searchT = rnd(1.5, 3); }
+        }
       } else if (this.searchT > 0) {
         this.searchT -= dt; this.setV(0, 0, dt); faceYaw = this.yaw + Math.sin(time * 3 + this.idx) * 1.2;
         if (this.searchT <= 0) { this.state = 'patrol'; this.wp = null; }
       } else { this.state = 'patrol'; this.wp = null; }
     } else if (this.state === 'cover') {
-      const cp = this.coverPt;
-      if (!cp || this.stateT > 7) { this.state = 'combat'; this.coverPt = null; }
-      else if (Math.hypot(cp.x - this.x, cp.z - this.z) < 1.0) {
-        this.atCover = true; this.setV(0, 0, dt); this.coverT -= dt;
-        if (this.coverT <= 0) { this.state = 'combat'; this.atCover = false; this.coverPt = null; this.reactT = 0.2; this.coverCd = 5; }
-      } else { this.atCover = false; this.steer(cp.x, cp.z, stunned ? 0 : 6.4, dt); }
+      const fy = this.updateCover(dt, see, tgt, dist, stunned);
+      if (fy !== null) faceYaw = fy;
     }
 
     // Ataque cuerpo a cuerpo
@@ -1153,7 +1472,7 @@ class Enemy {
     if (this.chkT > 0.6) {
       const moved = Math.hypot(this.x - this.chkX, this.z - this.chkZ);
       if (this.moving && moved < 0.15) {
-        this.avoidT = 1.0; this.avoidSide = -this.avoidSide; this.stuckT++;
+        this.avoidT = 1.0; this.avoidSide = -this.avoidSide; this.stuckT++; this.repath = true; this.pathT = 0;
         if (this.stuckT >= 2 && this.state === 'patrol') { this.wp = null; this.stuckT = 0; }
       } else if (moved > 0.4) this.stuckT = 0;
       this.chkT = 0; this.chkX = this.x; this.chkZ = this.z;
@@ -1167,7 +1486,7 @@ class Enemy {
     physics(this, dt);
     this.sync();
     this.crouch = this.atCover ? 1 : 0;
-    as.speed = spd; as.run = spd > 4.5; as.crouch = this.crouch; as.aim = this.state === 'combat' && see;
+    as.speed = spd; as.run = spd > 4.5; as.crouch = this.crouch; as.aim = (this.state === 'combat' || this.state === 'cover') && see;
     as.pitch = see ? clamp(Math.atan2((tgt.y + (this.aimHead ? 1.5 : 0.75)) - (this.y + 1.2), dist), -0.5, 0.5) : 0;
     as.stab = this.stabT >= 0 ? this.stabT / 0.4 : -1; as.dead = false;
     ch.animate(dt, as);
@@ -1334,6 +1653,12 @@ function updateBullets(dt) {
     const b = bullets[i]; if (!b.active) continue;
     const st = b.speed * dt;
     const nx = b.x + b.dx * st, ny = b.y + b.dy * st, nz = b.z + b.dz * st;
+    // Los bots cercanos a la trayectoria notan el fuego (buscarán cobertura)
+    for (let q = 0; q < enemies.length; q++) {
+      const e = enemies[q];
+      if (!e.active || !e.alive || e === b.owner || !isEnemyOf(e, b.owner)) continue;
+      if (distPtSeg(e.x, e.y + 1.0, e.z, b.x, b.y, b.z, nx, ny, nz) < 1.6) { e.threatT = 1.2; e.threatSrc = b.owner; }
+    }
     let tHit = 2, kind = 0, vic = null, part = null;
     const tw = rayWorld(b.x, b.y, b.z, nx, ny, nz);
     if (tw <= 1) { tHit = tw; kind = 1; }
@@ -1688,7 +2013,7 @@ function simulate(dt) {
 }
 
 function update(dt) {
-  time += dt;
+  time += dt; navBudget = 4;
   if (state === 'playing') {
     simulate(dt);
   } else if (state === 'ended') {
@@ -1737,6 +2062,8 @@ requestAnimationFrame(frame);
 
 // Acceso para depuración
 window.__CS = {
+  colliders: colliders, rayWorld: rayWorld,
+  findPath: findPath, chooseCover: chooseCover, COVER: COVER, NAV: NAV, coverQuality: coverQuality, findPeek: findPeek, WP: WP,
   update: update, P: P, enemies: enemies, fighters: fighters, match: match, setup: setup, startMatch: startMatch,
   getState: () => state, keys: keys, mouse: mouse, damagePlayer: damagePlayer, goSetup: goSetup, goTitle: goTitle
 };
