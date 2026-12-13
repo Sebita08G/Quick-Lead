@@ -403,7 +403,7 @@ function buildThemeLevel(id) {
     platform(-1,0,18,4,2.4,mats.stone);stairX(-14,0,3.5,7,.34,1,mats.stone);stairX(9,0,3.5,7,.34,1,mats.lab);
     addSolid(-2,-9,7,1.1,1.5,mats.wood);addSolid(-2,9,7,1.1,1.5,mats.wood);
     for(const p of [[-1,-18],[5,-20],[0,18],[10,20],[23,19]])tree(p[0],p[1],2.7);
-    MAP_HOME_DATA.splice(0,12,[ -22,-24,0],[-22,24,0],[22,-23,0],[22,23,0],[-5,-24,0],[5,24,0],[-24,0,0],[24,0,0],[-11,8,0],[11,-8,0],[-3,12,2.4],[14,0,0]);
+    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[-24,24,0],[24,-24,0],[24,24,0],[-5,-24,0],[5,24,0],[-24,0,0],[24,0,0],[-9,8,0],[9,-8,0],[-3,0,2.4],[8,5,0]);
   } else if(id==='desert'){
     // Compact old-town grid with offset alleys and rooftop combat.
     const buildings=[[-18,-17,10,9,6],[-4,-19,8,10,5],[16,-17,10,9,7],[-19,3,9,10,5],[18,4,10,11,6],[-15,20,12,7,5],[4,20,10,8,6],[20,21,7,7,5]];
@@ -418,7 +418,7 @@ function buildThemeLevel(id) {
     addSolid(0,-7,15,1.1,2.2,mats.concrete);addSolid(-7,1,1.1,13,2.3,mats.concrete);addSolid(8,8,1.1,11,2.4,mats.concrete);
     crate(-3,-2);crate(3,-2);crate(0,5);crate(12,-5);crate(-12,10);
     addSolid(0,0,5,5,1.5,mats.wood);addDeco(0,1.8,0,5.6,.25,5.6,mats.sand);
-    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[24,-24,0],[-24,24,0],[24,24,0],[-5,-12,0],[8,-12,0],[-12,12,0],[12,13,0],[-1,10,0],[0,-1,0],[18,0,0],[-18,0,0]);
+    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[24,-24,0],[-24,24,0],[24,24,0],[-12,-10,0],[12,-10,0],[-12,12,0],[12,13,0],[-3,12,0],[3,12,0],[-3,-12,0],[3,-12,0]);
   } else if(id==='mall'){
     // Shopping mall: ring of stores around an open atrium, upper galleries.
     addSolid(0,-25,48,1.2,6,mats.mall);addSolid(0,25,48,1.2,6,mats.mall);
@@ -457,7 +457,7 @@ function buildThemeLevel(id) {
     for(const p of [[-22,-22],[22,-22],[-22,22],[22,22],[-22,0],[22,0]]){addDeco(p[0],1.7,p[1],2.6,3.4,2.6,mats.leaf);}
     crate(-5,9);crate(5,9);addSolid(0,-24,10,1.1,2.2,mats.wood);
     windowStrip(-10,3.4,-20,8,.08,mats.glass);windowStrip(10,3.4,-20,8,.08,mats.glass);
-    MAP_HOME_DATA.splice(0,12,[-23,-24,0],[23,-24,0],[-23,24,0],[23,24,0],[-10,-5,3],[10,-5,3],[-10,7,0],[10,7,0],[-5,0,0],[5,0,0],[0,-17,0],[0,17,0]);
+    MAP_HOME_DATA.splice(0,12,[-23,-24,0],[23,-24,0],[-23,24,0],[23,24,0],[-10,-5,3],[10,-5,3],[-10,7,0],[10,7,0],[-5,0,0],[5,0,0],[-22,10,0],[22,10,0]);
   }
   const sky = new THREE.HemisphereLight(id==='jungle'?0xc4e8cf:0xd9e4ff,0x303040,1.05);mapRoot.add(sky);
   const sun=new THREE.DirectionalLight(id==='desert'?0xffd49a:0xfff0dc,1.0);sun.position.set(18,42,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-42;sun.shadow.camera.right=42;sun.shadow.camera.top=42;sun.shadow.camera.bottom=-42;sun.shadow.camera.far=110;mapRoot.add(sun);
