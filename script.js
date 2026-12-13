@@ -216,6 +216,9 @@ function boxGeo(w, h, d, unit) {
 /* ------------------------------------------------------------------- MAPA */
 const colliders = [];          // {x0,x1,z0,z1,top}
 const BOUND = 27;
+let mapRoot = new THREE.Group(); scene.add(mapRoot);
+let MAP_HOME_DATA = [[0,23,0],[-17,-20,0],[14,17.5,0],[0,-15,1.5],[22,-18,0],[-23,14,0],[8,-24,0],[-22,-4,0],[6,12,0],[-8,-17,0],[23,5,0],[-4,24,0]];
+let selectedMap = 'base';
 
 function addSolid(cx, cz, w, d, h, mat, y0) {
   y0 = y0 || 0;
@@ -233,7 +236,7 @@ function addDeco(cx, cy, cz, w, h, d, mat) {
   return m;
 }
 
-function buildLevel() {
+function buildBaseLevel() {
   // Suelo: bloques grandes instanciados
   const tiles = 14, ts = 4;
   const floorMesh = new THREE.InstancedMesh(boxGeo(ts, 0.5, ts), M.floor, tiles * tiles);
@@ -250,11 +253,11 @@ function buildLevel() {
   floorMesh.instanceMatrix.needsUpdate = true;
   if (floorMesh.instanceColor) floorMesh.instanceColor.needsUpdate = true;
   floorMesh.receiveShadow = true;
-  scene.add(floorMesh);
+  mapRoot.add(floorMesh);
 
   // Suelo exterior oscuro
   const outer = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshLambertMaterial({ color: 0x0c1020 }));
-  outer.rotation.x = -Math.PI / 2; outer.position.y = -0.6; scene.add(outer);
+  outer.rotation.x = -Math.PI / 2; outer.position.y = -0.6; mapRoot.add(outer);
 
   // Muros perimetrales
   addSolid(0, -28, 58, 2, 6, M.wall);
@@ -320,20 +323,156 @@ function buildLevel() {
   });
 
   // Luces
-  scene.add(new THREE.HemisphereLight(0xb4c0ff, 0x2a2f55, 0.95));
+  mapRoot.add(new THREE.HemisphereLight(0xb4c0ff, 0x2a2f55, 0.95));
   const sun = new THREE.DirectionalLight(0xfff0dd, 0.85);
   sun.position.set(18, 42, 12);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   const sc = sun.shadow.camera; sc.left = -42; sc.right = 42; sc.top = 42; sc.bottom = -42; sc.near = 5; sc.far = 110;
   sun.shadow.bias = -0.0008;
-  scene.add(sun);
+  mapRoot.add(sun);
   [[5, 5.6, 5, 0], [-5, 5.6, 5, 1], [5, 5.6, -5, 2], [-5, 5.6, -5, 3]].forEach(p => {
     const l = new THREE.PointLight(lampCols[p[3]], 0.9, 24);
-    l.position.set(p[0], p[1], p[2]); scene.add(l);
+    l.position.set(p[0], p[1], p[2]); mapRoot.add(l);
   });
 }
-buildLevel();
+
+function pixelMaterial(base, dark, light) {
+  const tex = makeTex((g, size) => {
+    R(g,0,0,size,size,base);
+    for(let y=0;y<size;y+=4) for(let x=0;x<size;x+=4) {
+      R(g,x,y,2,2,((x+y)%8===0)?light:dark);
+    }
+    speckle(g,size,22,[dark,light]);
+  },16,true);
+  return new THREE.MeshLambertMaterial({map:tex});
+}
+function buildThemeLevel(id) {
+  const mats = {
+    stone: pixelMaterial('#68717b','#46505c','#89939d'),
+    dark: pixelMaterial('#293440','#17232e','#465664'),
+    concrete: pixelMaterial('#b4a58c','#8d806d','#d0c0a3'),
+    sand: pixelMaterial('#c9a15d','#a77c3e','#e1c17b'),
+    jungle: pixelMaterial('#426b3b','#294d2d','#6d9148'),
+    leaf: pixelMaterial('#2e8b52','#1d633d','#58b66b'),
+    lab: pixelMaterial('#a9c4c7','#718e95','#d4e5e3'),
+    mall: pixelMaterial('#a9a9b5','#777c8c','#d6d5df'),
+    wood: pixelMaterial('#79533a','#503421','#a7784e'),
+    glass: new THREE.MeshLambertMaterial({color:0x5caab5,transparent:true,opacity:.58}),
+    neon: new THREE.MeshLambertMaterial({color:0x43e8ed,emissive:0x14565c}),
+    white: pixelMaterial('#d7dce0','#aab2b8','#f4f4ec'),
+    pool: new THREE.MeshLambertMaterial({color:0x168cae,emissive:0x07313d})
+  };
+  const floorMat = id==='desert'?mats.sand:id==='jungle'?mats.jungle:id==='mall'?mats.mall:mats.concrete;
+  const tiles=14,ts=4, floorMesh=new THREE.InstancedMesh(boxGeo(ts,.5,ts),floorMat,tiles*tiles);
+  const mat4=new THREE.Matrix4(); let k=0;
+  for(let i=0;i<tiles;i++) for(let j=0;j<tiles;j++){mat4.setPosition(-26+i*ts,-.25,-26+j*ts);floorMesh.setMatrixAt(k++,mat4);}
+  floorMesh.receiveShadow=true; mapRoot.add(floorMesh);
+  const outer=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshLambertMaterial({color:id==='jungle'?0x172b1d:id==='desert'?0x6e4a29:0x171b29}));
+  outer.rotation.x=-Math.PI/2;outer.position.y=-.6;mapRoot.add(outer);
+  const wallMat=id==='desert'?mats.concrete:id==='jungle'?mats.jungle:id==='mall'?mats.mall:mats.white;
+  addSolid(0,-28,58,2,6,wallMat);addSolid(0,28,58,2,6,wallMat);addSolid(-28,0,2,58,6,wallMat);addSolid(28,0,2,58,6,wallMat);
+  const stairZ=(x,z,width,count,stepH,dir,mat)=>{
+    for(let i=0;i<count;i++)addSolid(x,z+dir*(i*.82),width,.9,(i+1)*stepH,mat);
+  };
+  const stairX=(x,z,depth,count,stepH,dir,mat)=>{
+    for(let i=0;i<count;i++)addSolid(x+dir*(i*.82),z,.9,depth,(i+1)*stepH,mat);
+  };
+  const platform=(x,z,w,d,height,mat)=>addSolid(x,z,w,d,.28,mat,height);
+  const tree=(x,z,size)=>{
+    addSolid(x,z,size*.22,size*.22,2.1,mats.wood);
+    addDeco(x,3.15,z,size,size*.8,size,mats.leaf);
+    addDeco(x+size*.22,3.65,z-size*.18,size*.58,size*.52,size*.62,mats.jungle);
+  };
+  const crate=(x,z,w=1.6,h=1.6,d=w)=>addSolid(x,z,w,d,h,mats.wood);
+  const windowStrip=(x,y,z,w,d,color)=>addDeco(x,y,z,w,.16,d,color);
+  if(id==='jungle'){
+    // Jungle exterior: winding lanes, dense cover and a raised crossing.
+    for(const p of [[-22,-20],[-18,-9],[-23,4],[-18,19],[-9,-23],[-7,21],[1,-23],[5,21]])tree(p[0],p[1],3.2);
+    addSolid(-17,-2,7,1.2,2.2,mats.stone);addSolid(-12,10,1.2,9,2.5,mats.stone);
+    addSolid(-21,12,1.2,8,2.4,mats.jungle);addSolid(-8,-15,1.2,9,2.2,mats.stone);
+    crate(-13,-12);crate(-5,-21);crate(-22,22);crate(-8,17);
+    // Lab building on the east, with two rooms and a covered central corridor.
+    addSolid(14,-13,22,1.2,5,mats.lab);addSolid(14,13,22,1.2,5,mats.lab);
+    addSolid(25,0,1.2,27,5,mats.lab);addSolid(3,0,1.2,27,5,mats.lab);
+    addSolid(14,-5,1.0,9,3.4,mats.dark);addSolid(14,7,1.0,9,3.4,mats.dark);
+    addSolid(8,0,1,1,4.2,mats.lab);addSolid(20,0,1,1,4.2,mats.lab);
+    for(const x of [6,12,18,23])windowStrip(x,3.2,-12,2.4,.08,mats.neon);
+    for(const z of [-8,0,8])addSolid(8,z,2.2,1.5,1.25,mats.dark);
+    // Raised canopy bridge joins the lab to the jungle ridge.
+    platform(-1,0,18,4,2.4,mats.stone);stairX(-14,0,3.5,7,.34,1,mats.stone);stairX(9,0,3.5,7,.34,1,mats.lab);
+    addSolid(-2,-9,7,1.1,1.5,mats.wood);addSolid(-2,9,7,1.1,1.5,mats.wood);
+    for(const p of [[-1,-18],[5,-20],[0,18],[10,20],[23,19]])tree(p[0],p[1],2.7);
+    MAP_HOME_DATA.splice(0,12,[ -22,-24,0],[-22,24,0],[22,-23,0],[22,23,0],[-5,-24,0],[5,24,0],[-24,0,0],[24,0,0],[-11,8,0],[11,-8,0],[-3,12,2.4],[14,0,0]);
+  } else if(id==='desert'){
+    // Compact old-town grid with offset alleys and rooftop combat.
+    const buildings=[[-18,-17,10,9,6],[-4,-19,8,10,5],[16,-17,10,9,7],[-19,3,9,10,5],[18,4,10,11,6],[-15,20,12,7,5],[4,20,10,8,6],[20,21,7,7,5]];
+    buildings.forEach(([x,z,w,d,h],i)=>{
+      addSolid(x,z,w,1.1,h,mats.concrete);addSolid(x-w/2,z+d/2,w,1.1,h,mats.concrete);
+      addSolid(x-w/2,z,1.1,d,h,mats.concrete);addSolid(x+w/2,z,1.1,d,h,mats.concrete);
+      addSolid(x,z,2.4,2.4,1.5,mats.wood);
+      windowStrip(x,h*.72,z-d/2-.06,w*.55,.08,mats.dark);
+      if(i%2===0){stairZ(x+w/2+1,z-d/2+1,2.4,6,.45,1,mats.sand);platform(x+w/2+1,z+2,3,4,h,mats.concrete);}
+    });
+    // Sandstone walls and central market cover.
+    addSolid(0,-7,15,1.1,2.2,mats.concrete);addSolid(-7,1,1.1,13,2.3,mats.concrete);addSolid(8,8,1.1,11,2.4,mats.concrete);
+    crate(-3,-2);crate(3,-2);crate(0,5);crate(12,-5);crate(-12,10);
+    addSolid(0,0,5,5,1.5,mats.wood);addDeco(0,1.8,0,5.6,.25,5.6,mats.sand);
+    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[24,-24,0],[-24,24,0],[24,24,0],[-5,-12,0],[8,-12,0],[-12,12,0],[12,13,0],[-1,10,0],[0,-1,0],[18,0,0],[-18,0,0]);
+  } else if(id==='mall'){
+    // Shopping mall: ring of stores around an open atrium, upper galleries.
+    addSolid(0,-25,48,1.2,6,mats.mall);addSolid(0,25,48,1.2,6,mats.mall);
+    addSolid(-25,0,1.2,48,6,mats.mall);addSolid(25,0,1.2,48,6,mats.mall);
+    for(const x of [-18,-9,9,18]){
+      addSolid(x,-17,6,1,4,mats.dark);addSolid(x,17,6,1,4,mats.dark);
+      addDeco(x,3.1,-16.35,3.5,.18,.12,mats.neon);addDeco(x,3.1,17.65,3.5,.18,.12,mats.neon);
+    }
+    // Shop islands and low counters.
+    for(const p of [[-17,-7],[-8,-8],[9,-8],[17,-7],[-17,8],[-8,8],[9,8],[17,8]])addSolid(p[0],p[1],4.8,3.2,2.2,mats.white);
+    addSolid(-22,0,1.2,13,4,mats.mall);addSolid(22,0,1.2,13,4,mats.mall);
+    addSolid(-15,0,5,1,1.2,mats.dark);addSolid(15,0,5,1,1.2,mats.dark);
+    // Two upper balconies, leaving the central atrium open.
+    platform(-15,0,8,38,3.2,mats.mall);platform(15,0,8,38,3.2,mats.mall);
+    stairZ(-15,-21,4,8,.37,1,mats.mall);stairZ(15,21,4,8,.37,-1,mats.mall);
+    addSolid(-15,-18,8,1,1.1,mats.dark,3.2);addSolid(15,18,8,1,1.1,mats.dark,3.2);
+    for(const x of [-23,-7,7,23])addSolid(x,0,1,1,5,mats.mall);
+    addDeco(0,5.5,0,8,.3,8,mats.neon);addDeco(0,3.2,0,7,.16,7,mats.dark);
+    MAP_HOME_DATA.splice(0,12,[-21,-22,0],[21,-22,0],[-21,22,0],[21,22,0],[-15,-10,3.2],[-15,10,3.2],[15,-10,3.2],[15,10,3.2],[-5,-18,0],[5,-18,0],[-5,18,0],[5,18,0]);
+  } else if(id==='mansion'){
+    // Contemporary villa with open-plan rooms, garden, pool and upper terrace.
+    addSolid(0,-21,34,1.2,5,mats.white);addSolid(-17,-5,1.2,33,5,mats.white);addSolid(17,-5,1.2,33,5,mats.white);
+    addSolid(-9,5,1.0,18,3.5,mats.white);addSolid(8,5,1.0,18,3.5,mats.white);
+    addSolid(0,13,34,1.2,5,mats.white);
+    // Interior partitions create rooms and short flanking routes.
+    addSolid(-9,-12,1,10,3.2,mats.wood);addSolid(8,-12,1,10,3.2,mats.wood);
+    addSolid(0,-5,12,1,2.6,mats.wood);addSolid(-12,2,7,1,2.5,mats.wood);addSolid(12,2,7,1,2.5,mats.wood);
+    addSolid(-4,-15,2.2,2.2,1.2,mats.dark);addSolid(5,-15,2.2,2.2,1.2,mats.dark);
+    // Raised second-floor terrace over two wings.
+    platform(-10,-5,10,18,3.0,mats.white);platform(10,-5,10,18,3.0,mats.white);
+    stairZ(-10,7,4,8,.34,-1,mats.white);stairZ(10,7,4,8,.34,-1,mats.white);
+    addSolid(-10,-14,9,1,1.1,mats.dark,3);addSolid(10,-14,9,1,1.1,mats.dark,3);
+    // Pool and garden cover in the rear courtyard.
+    addSolid(0,20,15,8,.35,mats.pool);addDeco(0,.12,20,13,.08,6,mats.neon);
+    addSolid(-21,19,1,13,2,mats.jungle);addSolid(21,19,1,13,2,mats.jungle);
+    for(const p of [[-22,-22],[22,-22],[-22,22],[22,22],[-22,0],[22,0]]){addDeco(p[0],1.7,p[1],2.6,3.4,2.6,mats.leaf);}
+    crate(-5,9);crate(5,9);addSolid(0,-24,10,1.1,2.2,mats.wood);
+    windowStrip(-10,3.4,-20,8,.08,mats.glass);windowStrip(10,3.4,-20,8,.08,mats.glass);
+    MAP_HOME_DATA.splice(0,12,[-23,-24,0],[23,-24,0],[-23,24,0],[23,24,0],[-10,-5,3],[10,-5,3],[-10,7,0],[10,7,0],[-5,0,0],[5,0,0],[0,-17,0],[0,17,0]);
+  }
+  const sky = new THREE.HemisphereLight(id==='jungle'?0xc4e8cf:0xd9e4ff,0x303040,1.05);mapRoot.add(sky);
+  const sun=new THREE.DirectionalLight(id==='desert'?0xffd49a:0xfff0dc,1.0);sun.position.set(18,42,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-42;sun.shadow.camera.right=42;sun.shadow.camera.top=42;sun.shadow.camera.bottom=-42;sun.shadow.camera.far=110;mapRoot.add(sun);
+  if(id==='jungle'){for(const p of [[-19,4],[-7,-18],[0,21],[21,-20]]){const l=new THREE.PointLight(0x55ff9a,.55,13);l.position.set(p[0],4,p[1]);mapRoot.add(l);}}
+  if(id==='mall'){for(const x of [-18,-9,9,18]){const l=new THREE.PointLight(0x54dff2,.45,12);l.position.set(x,5,0);mapRoot.add(l);}}
+}
+function buildLevel(id) {
+  selectedMap=id||'base';
+  if(mapRoot)scene.remove(mapRoot);
+  mapRoot=new THREE.Group();scene.add(mapRoot);colliders.length=0;
+  if(selectedMap==='base'){buildBaseLevel();return;}
+  buildThemeLevel(selectedMap);
+}
+
+buildLevel('base');
 
 /* -------------------------------------------------- GEOMETRÍA / COLISIONES */
 function segBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1) {
@@ -743,11 +882,7 @@ const TEAM_INFO = [
   { name: 'ENIGMA', css: '#35d46b', hex: 0x35d46b, bullet: 0x78ed9c }
 ];
 // Posiciones de inicio: 12 puntos distribuidos por el mapa.
-const HOMES = [
-  [0, 23, 0], [-17, -20, 0], [14, 17.5, 0], [0, -15, 1.5],
-  [22, -18, 0], [-23, 14, 0], [8, -24, 0], [-22, -4, 0],
-  [6, 12, 0], [-8, -17, 0], [23, 5, 0], [-4, 24, 0]
-];
+const HOMES = MAP_HOME_DATA;
 
 const IDLE = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: false };
 const DEADA = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: true };
@@ -801,10 +936,12 @@ const WP = WP_RAW.filter(w => !blockedAt(w[0], w[1], 0.6, 0));
 // Rejilla de navegación (celdas de 1 m) + A* con suavizado de ruta, y una lista precalculada
 // de puntos de cobertura (puntos libres pegados a muros, cajas, contenedores y columnas).
 const NAV = { cs: 1.0, n: 54, o: -27, walk: null };
-NAV.walk = new Uint8Array(NAV.n * NAV.n);
-for (let iz = 0; iz < NAV.n; iz++) for (let ix = 0; ix < NAV.n; ix++) {
-  const x = NAV.o + (ix + 0.5) * NAV.cs, z = NAV.o + (iz + 0.5) * NAV.cs;
-  NAV.walk[iz * NAV.n + ix] = blockedAt(x, z, 0.5, 0) ? 0 : 1;
+function rebuildNavigation() {
+  NAV.walk = new Uint8Array(NAV.n * NAV.n);
+  for (let iz=0;iz<NAV.n;iz++) for(let ix=0;ix<NAV.n;ix++) {
+    const x=NAV.o+(ix+.5)*NAV.cs,z=NAV.o+(iz+.5)*NAV.cs;
+    NAV.walk[iz*NAV.n+ix]=blockedAt(x,z,.5,0)?0:1;
+  }
 }
 const navG = new Float32Array(NAV.n * NAV.n), navPar = new Int32Array(NAV.n * NAV.n);
 const navSeen = new Uint32Array(NAV.n * NAV.n), navDone = new Uint32Array(NAV.n * NAV.n);
@@ -917,17 +1054,22 @@ function pathLen(sx, sz, path) {
 
 // Puntos de cobertura: libres, a menos de 1.5 m de un obstáculo alto. (nx,nz) apunta hacia el obstáculo.
 const COVER = [];
-for (let x = -25.5; x <= 25.5; x += 0.75) for (let z = -25.5; z <= 25.5; z += 0.75) {
-  if (blockedAt(x, z, 0.5, 0)) continue;
-  let bd = 1e9, bc = null, bx = 0, bz = 0;
-  for (let i = 0; i < colliders.length; i++) {
-    const c = colliders[i]; if (c.top < 1.0) continue;
-    const cx = clamp(x, c.x0, c.x1), cz = clamp(z, c.z0, c.z1), d = Math.hypot(x - cx, z - cz);
-    if (d < bd) { bd = d; bc = c; bx = cx; bz = cz; }
+function rebuildCover() {
+  COVER.length=0;
+  for (let x = -25.5; x <= 25.5; x += 0.75) for (let z = -25.5; z <= 25.5; z += 0.75) {
+    if (blockedAt(x, z, 0.5, 0)) continue;
+    let bd = 1e9, bc = null, bx = 0, bz = 0;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i]; if (c.top < 1.0) continue;
+      const cx = clamp(x, c.x0, c.x1), cz = clamp(z, c.z0, c.z1), d = Math.hypot(x - cx, z - cz);
+      if (d < bd) { bd = d; bc = c; bx = cx; bz = cz; }
+    }
+    if (!bc || bd > 1.5 || bd < 1e-6) continue;
+    COVER.push({ x: x, z: z, y: groundAt(x, z, 0, 0.4), nx: (bx - x) / bd, nz: (bz - z) / bd, nh: bc.top });
   }
-  if (!bc || bd > 1.5 || bd < 1e-6) continue;
-  COVER.push({ x: x, z: z, y: groundAt(x, z, 0, 0.4), nx: (bx - x) / bd, nz: (bz - z) / bd, nh: bc.top });
 }
+rebuildNavigation();
+rebuildCover();
 // Calidad de la cobertura de un punto frente a un tirador: 2 = oculto del todo, 1 = solo cuerpo (la cabeza asoma), 0 = expuesto
 const COVER_H = [0.45, 1.0, 1.55];
 function coverQuality(c, tx, ty, tz) {
@@ -2045,6 +2187,8 @@ function wireUI() {
   normalizeTeamSizes();
   markSel();
   $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
+  $('map-select').value=selectedMap;
+  $('map-select').addEventListener('change', e => { buildLevel(e.target.value); rebuildNavigation(); rebuildCover(); applyPreview(); });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', () => { if (!setup.teams || validateTeams()) startMatch(); });
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
