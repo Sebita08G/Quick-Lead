@@ -187,3 +187,13 @@ kbd { background: #1d2447; border: 2px solid #4a5aa0; padding: 1px 6px; font-fam
 @media (max-height: 700px) {
   .title-wrap .logo { font-size: 70px; } .title-wrap .logo span { font-size: 52px; }
 }
+
+
+/* Configuración manual de equipos */
+.team-distribution { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.team-size-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; background: rgba(15,20,45,.85); border: 2px solid #39456f; font-size: 13px; font-weight: bold; letter-spacing: 1px; }
+.team-size-row select { pointer-events: auto; font: bold 16px "Courier New", monospace; color: #fff; background: #151a35; border: 2px solid #58689f; padding: 4px 8px; }
+#team-config[hidden] { display: none !important; }
+.teams-summary { flex-wrap: wrap; gap: 6px 12px; justify-content: center; }
+#btn-start:disabled { cursor: not-allowed; }
+@media (max-width: 560px) { .team-distribution { grid-template-columns: 1fr; } }
