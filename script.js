@@ -762,7 +762,7 @@ const gun=new THREE.Mesh(unitBox,dark);gun.scale.set(.16,.13,.78);gun.position.s
 const grip=new THREE.Mesh(unitBox,metal);grip.scale.set(.14,.25,.18);grip.position.set(0,.02,-.18);d.group.add(grip);
 const pack=new THREE.Mesh(unitBox,gold);pack.scale.set(.42,.28,.34);pack.position.set(.34,.14,.08);d.group.add(pack);
 d.group.position.set(d.x,d.y,d.z);d.group.traverse(o=>{if(o.isMesh)o.castShadow=true;});scene.add(d.group);ammoDrops.push(d);}
-function closestAmmoDrop(f){let best=null,bd=1e9;for(const d of ammoDrops){const n=Math.hypot(d.x-f.x,d.z-f.z);if(n<bd){bd=n;best=d;}}return best?{drop:best,dist:bd}:null;}
+function closestAmmoDrop(f){let best=null,bd=1e9;for(const d of ammoDrops){if(d.mag<=0&&d.reserve<=0)continue;const n=Math.hypot(d.x-f.x,d.z-f.z);if(n<bd){bd=n;best=d;}}return best?{drop:best,dist:bd}:null;}
 function tryPickupAmmo(f){if(f.mag>0||f.reserve>0||f.reloadT>0)return false;const q=closestAmmoDrop(f);if(!q||q.dist>1.45||Math.abs(f.y-q.drop.y)>1.5)return false;const d=q.drop;f.mag=d.mag;f.reserve=d.reserve;f.reloadT=0;f.ammoAlerted=false;scene.remove(d.group);ammoDrops.splice(ammoDrops.indexOf(d),1);if(f===P){showMsg('MUNICIÓN RECOGIDA',1);updateHud(true);}else{f.state='combat';f.reactT=.25;}return true;}
 function updateAmmoDrops(dt){for(const d of ammoDrops){d.group.rotation.y+=dt*1.2;d.group.position.y=d.y+.08+Math.sin(time*3+d.x)*.045;}}
 const P = {
@@ -1398,6 +1398,7 @@ class Enemy {
     ch.marker.visible = match.teams;
 
     tryPickupAmmo(this);
+    if(this.mag<=0&&this.reserve<=0&&this.state==='cover')this.leaveCover(false);
     // Percepción
     let tgt = this.tgt;
     if (tgt && (!tgt.alive || !tgt.active)) { tgt = this.tgt = null; this.sees = false; }
