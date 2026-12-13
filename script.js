@@ -756,14 +756,14 @@ const MAG_SIZE=40,START_RESERVE=4,RELOAD_TIME=3,ammoDrops=[];
 function initAmmo(f){f.mag=MAG_SIZE;f.reserve=START_RESERVE;f.reloadT=0;f.ammoAlerted=false;}
 function beginReload(f){if(f.reloadT>0||f.mag>0||f.reserve<=0)return false;f.reloadT=RELOAD_TIME;if(f===P)showMsg('RECARGANDO...',RELOAD_TIME);return true;}
 function updateAmmo(f,dt){if(f.reloadT>0){f.reloadT=Math.max(0,f.reloadT-dt);if(f.reloadT===0&&f.reserve>0){f.reserve--;f.mag=MAG_SIZE;f.ammoAlerted=false;if(f===P)showMsg('¡CARGADOR LISTO!',0.8);}}else if(f.mag<=0&&f.reserve>0)beginReload(f);}
-function makeAmmoDrop(f){const d={x:f.x,z:f.z,y:Math.max(0,f.y)+0.12,mag:f.mag,reserve:f.reserve,group:new THREE.Group()};
+function makeAmmoDrop(f){if(f.ammoDrop){const oldIndex=ammoDrops.indexOf(f.ammoDrop);scene.remove(f.ammoDrop.group);if(oldIndex!==-1)ammoDrops.splice(oldIndex,1);f.ammoDrop=null;}const d={owner:f,x:f.x,z:f.z,y:Math.max(0,f.y)+0.12,mag:f.mag,reserve:f.reserve,group:new THREE.Group()};
 const dark=new THREE.MeshLambertMaterial({color:0x252b38}),metal=new THREE.MeshLambertMaterial({color:0x9ca8bd}),gold=new THREE.MeshLambertMaterial({color:0xffd23f,emissive:0x5b3900});
 const gun=new THREE.Mesh(unitBox,dark);gun.scale.set(.16,.13,.78);gun.position.set(0,.13,0);d.group.add(gun);
 const grip=new THREE.Mesh(unitBox,metal);grip.scale.set(.14,.25,.18);grip.position.set(0,.02,-.18);d.group.add(grip);
 const pack=new THREE.Mesh(unitBox,gold);pack.scale.set(.42,.28,.34);pack.position.set(.34,.14,.08);d.group.add(pack);
-d.group.position.set(d.x,d.y,d.z);d.group.traverse(o=>{if(o.isMesh)o.castShadow=true;});scene.add(d.group);ammoDrops.push(d);}
+d.group.position.set(d.x,d.y,d.z);d.group.traverse(o=>{if(o.isMesh)o.castShadow=true;});scene.add(d.group);ammoDrops.push(d);f.ammoDrop=d;}
 function closestAmmoDrop(f){let best=null,bd=1e9;for(const d of ammoDrops){if(d.mag<=0&&d.reserve<=0)continue;const n=Math.hypot(d.x-f.x,d.z-f.z);if(n<bd){bd=n;best=d;}}return best?{drop:best,dist:bd}:null;}
-function tryPickupAmmo(f){if(f.mag>0||f.reserve>0||f.reloadT>0)return false;const q=closestAmmoDrop(f);if(!q||q.dist>1.45||Math.abs(f.y-q.drop.y)>1.5)return false;const d=q.drop;f.mag=d.mag;f.reserve=d.reserve;f.reloadT=0;f.ammoAlerted=false;scene.remove(d.group);ammoDrops.splice(ammoDrops.indexOf(d),1);if(f===P){showMsg('MUNICIÓN RECOGIDA',1);updateHud(true);}else{f.state='combat';f.reactT=.25;}return true;}
+function tryPickupAmmo(f){if(f.mag>0||f.reserve>0||f.reloadT>0)return false;const q=closestAmmoDrop(f);if(!q||q.dist>1.45||Math.abs(f.y-q.drop.y)>1.5)return false;const d=q.drop;f.mag=d.mag;f.reserve=d.reserve;f.reloadT=0;f.ammoAlerted=false;scene.remove(d.group);ammoDrops.splice(ammoDrops.indexOf(d),1);if(d.owner&&d.owner.ammoDrop===d)d.owner.ammoDrop=null;if(f===P){showMsg('MUNICIÓN RECOGIDA',1);updateHud(true);}else{f.state='combat';f.reactT=.25;}return true;}
 function updateAmmoDrops(dt){for(const d of ammoDrops){d.group.rotation.y+=dt*1.2;d.group.position.y=d.y+.08+Math.sin(time*3+d.x)*.045;}}
 const P = {
   id: 0, name: 'TÚ', team: 0, kills: 0, deaths: 0, active: true, bcolor: 0xfff060,
