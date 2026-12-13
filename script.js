@@ -1426,8 +1426,11 @@ class Enemy {
     let faceYaw = null;
     const stunned = this.stun > 0;
     const dx = see ? tgt.x - this.x : 0, dz = see ? tgt.z - this.z : 0, dist = Math.hypot(dx, dz);
+    const ammoTarget = this.mag<=0&&this.reserve<=0 ? closestAmmoDrop(this) : null;
 
-    if (this.state === 'patrol') {
+    if(ammoTarget&&(!see||dist>=2.5)){
+      this.state='combat';this.hasLk=false;this.goTo(ammoTarget.drop.x,ammoTarget.drop.z,stunned?0:6.2,dt);
+    } else if (this.state === 'patrol') {
       if (this.idleT > 0) {
         this.idleT -= dt; this.setV(0, 0, dt);
         faceYaw = this.yaw + Math.sin(time * 1.3 + this.idx) * 0.6;
