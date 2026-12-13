@@ -225,14 +225,14 @@ function addSolid(cx, cz, w, d, h, mat, y0) {
   const m = new THREE.Mesh(boxGeo(w, h, d), mat);
   m.position.set(cx, y0 + h / 2, cz);
   m.castShadow = true; m.receiveShadow = true;
-  scene.add(m);
+  mapRoot.add(m);
   colliders.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2, top: y0 + h });
   return m;
 }
 function addDeco(cx, cy, cz, w, h, d, mat) {
   const m = new THREE.Mesh(unitBox, mat);
   m.scale.set(w, h, d); m.position.set(cx, cy, cz);
-  scene.add(m);
+  mapRoot.add(m);
   return m;
 }
 
@@ -412,7 +412,7 @@ function buildThemeLevel(id) {
       addSolid(x-w/2,z,1.1,d,h,mats.concrete);addSolid(x+w/2,z,1.1,d,h,mats.concrete);
       addSolid(x,z,2.4,2.4,1.5,mats.wood);
       windowStrip(x,h*.72,z-d/2-.06,w*.55,.08,mats.dark);
-      if(i%2===0){stairZ(x+w/2+1,z-d/2+1,2.4,6,.45,1,mats.sand);platform(x+w/2+1,z+2,3,4,h,mats.concrete);}
+      if(i%2===0){stairZ(x+w/2+1,z-d/2+1,2.4,6,.45,1,mats.sand);platform(x+w/2+1,z+2,3,4,2.7,mats.concrete);}
     });
     // Sandstone walls and central market cover.
     addSolid(0,-7,15,1.1,2.2,mats.concrete);addSolid(-7,1,1.1,13,2.3,mats.concrete);addSolid(8,8,1.1,11,2.4,mats.concrete);
@@ -449,7 +449,7 @@ function buildThemeLevel(id) {
     addSolid(-4,-15,2.2,2.2,1.2,mats.dark);addSolid(5,-15,2.2,2.2,1.2,mats.dark);
     // Raised second-floor terrace over two wings.
     platform(-10,-5,10,18,3.0,mats.white);platform(10,-5,10,18,3.0,mats.white);
-    stairZ(-10,7,4,8,.34,-1,mats.white);stairZ(10,7,4,8,.34,-1,mats.white);
+    stairZ(-10,7,4,8,.36,-1,mats.white);stairZ(10,7,4,8,.36,-1,mats.white);
     addSolid(-10,-14,9,1,1.1,mats.dark,3);addSolid(10,-14,9,1,1.1,mats.dark,3);
     // Pool and garden cover in the rear courtyard.
     addSolid(0,20,15,8,.35,mats.pool);addDeco(0,.12,20,13,.08,6,mats.neon);
@@ -468,7 +468,7 @@ function buildLevel(id) {
   selectedMap=id||'base';
   if(mapRoot)scene.remove(mapRoot);
   mapRoot=new THREE.Group();scene.add(mapRoot);colliders.length=0;
-  if(selectedMap==='base'){buildBaseLevel();return;}
+  if(selectedMap==='base'){MAP_HOME_DATA.splice(0,MAP_HOME_DATA.length,...[[0,23,0],[-17,-20,0],[14,17.5,0],[0,-15,1.5],[22,-18,0],[-23,14,0],[8,-24,0],[-22,-4,0],[6,12,0],[-8,-17,0],[23,5,0],[-4,24,0]]);buildBaseLevel();return;}
   buildThemeLevel(selectedMap);
 }
 
