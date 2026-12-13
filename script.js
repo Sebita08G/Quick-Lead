@@ -553,10 +553,13 @@ class Character {
     // Brazo del arma
     let wx = lerp(-1.15, -Math.PI / 2, this.aimV) - s.pitch * lerp(0.5, 0.95, this.aimV) - this.kick * 0.45;
     let wz = 0, thrust = 0, twist = 0;
-    const stabbing = s.stab >= 0;
+    const stabbing = s.stab >= 0, reloading = s.reload >= 0;
     if (stabbing) {
       const t = s.stab, sn = Math.sin(t * Math.PI);
       wx = -1.5; wz = -0.7 * (1 - sn); thrust = sn * 0.6; twist = sn * 0.35;
+    } else if(reloading) {
+      const motion=Math.sin(s.reload*Math.PI*4);
+      wx=-0.95-Math.sin(s.reload*Math.PI)*0.8;wz=0.35+Math.max(0,motion)*0.35;thrust=-0.12-Math.max(0,motion)*0.12;
     }
     this.wpn.rotation.x = wx; this.wpn.rotation.z = wz; this.wpn.position.z = thrust;
     this.upper.rotation.y = twist;
@@ -645,8 +648,9 @@ const VM = (function () {
     const amp = clamp(s.speed / 7, 0, 1.1) * (1 - aimV * 0.7);
     root.position.set(Math.sin(phase) * 0.024 * amp, -Math.abs(Math.cos(phase)) * 0.028 * amp, 0);
     const stab = s.stab >= 0, sn = stab ? Math.sin(s.stab * Math.PI) : 0;
-    right.position.set(lerp(0.27, 0.0, aimV) - sn * 0.12, lerp(-0.29, -0.19, aimV) + sn * 0.07, -0.3 + s.kick * 0.07 - sn * 0.4);
-    right.rotation.set(s.kick * 0.12 + (s.run ? -0.12 : 0) * (1 - aimV), lerp(0.09, 0, aimV) - sn * 0.25, sn * 0.2);
+    const reload=s.reload>=0,rp=reload?Math.sin(s.reload*Math.PI*4):0;
+    right.position.set(lerp(0.27,0.0,aimV)-sn*0.12-(reload?0.08:0),lerp(-0.29,-0.19,aimV)+sn*0.07-(reload?0.13+Math.max(0,rp)*0.08:0),-0.3+s.kick*0.07-sn*0.4+(reload?0.08:0));
+    right.rotation.set(s.kick*0.12+(s.run?-0.12:0)*(1-aimV)+(reload?0.45+rp*0.18:0),lerp(0.09,0,aimV)-sn*0.25,sn*0.2+(reload?-0.5:0));
     left.position.set(lerp(-0.3, -0.12, aimV), lerp(-0.34, -0.27, aimV), -0.28 + (stab ? 0.06 : 0));
     left.rotation.set(0, lerp(-0.7, -0.35, aimV), 0);
     gun.visible = !stab; knife.visible = stab;
@@ -748,6 +752,19 @@ const HOMES = [
 const IDLE = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: false };
 const DEADA = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: true };
 
+const MAG_SIZE=40,START_RESERVE=4,RELOAD_TIME=3,ammoDrops=[];
+function initAmmo(f){f.mag=MAG_SIZE;f.reserve=START_RESERVE;f.reloadT=0;f.ammoAlerted=false;}
+function beginReload(f){if(f.reloadT>0||f.mag>0||f.reserve<=0)return false;f.reloadT=RELOAD_TIME;if(f===P)showMsg('RECARGANDO...',RELOAD_TIME);return true;}
+function updateAmmo(f,dt){if(f.reloadT>0){f.reloadT=Math.max(0,f.reloadT-dt);if(f.reloadT===0&&f.reserve>0){f.reserve--;f.mag=MAG_SIZE;f.ammoAlerted=false;if(f===P)showMsg('¡CARGADOR LISTO!',0.8);}}else if(f.mag<=0&&f.reserve>0)beginReload(f);}
+function makeAmmoDrop(f){const d={x:f.x,z:f.z,y:Math.max(0,f.y)+0.12,mag:f.mag,reserve:f.reserve,group:new THREE.Group()};
+const dark=new THREE.MeshLambertMaterial({color:0x252b38}),metal=new THREE.MeshLambertMaterial({color:0x9ca8bd}),gold=new THREE.MeshLambertMaterial({color:0xffd23f,emissive:0x5b3900});
+const gun=new THREE.Mesh(unitBox,dark);gun.scale.set(.16,.13,.78);gun.position.set(0,.13,0);d.group.add(gun);
+const grip=new THREE.Mesh(unitBox,metal);grip.scale.set(.14,.25,.18);grip.position.set(0,.02,-.18);d.group.add(grip);
+const pack=new THREE.Mesh(unitBox,gold);pack.scale.set(.42,.28,.34);pack.position.set(.34,.14,.08);d.group.add(pack);
+d.group.position.set(d.x,d.y,d.z);d.group.traverse(o=>{if(o.isMesh)o.castShadow=true;});scene.add(d.group);ammoDrops.push(d);}
+function closestAmmoDrop(f){let best=null,bd=1e9;for(const d of ammoDrops){const n=Math.hypot(d.x-f.x,d.z-f.z);if(n<bd){bd=n;best=d;}}return best?{drop:best,dist:bd}:null;}
+function tryPickupAmmo(f){if(f.mag>0||f.reserve>0||f.reloadT>0)return false;const q=closestAmmoDrop(f);if(!q||q.dist>1.45||Math.abs(f.y-q.drop.y)>1.5)return false;const d=q.drop;f.mag=d.mag;f.reserve=d.reserve;f.reloadT=0;f.ammoAlerted=false;scene.remove(d.group);ammoDrops.splice(ammoDrops.indexOf(d),1);if(f===P){showMsg('MUNICIÓN RECOGIDA',1);updateHud(true);}else{f.state='combat';f.reactT=.25;}return true;}
+function updateAmmoDrops(dt){for(const d of ammoDrops){d.group.rotation.y+=dt*1.2;d.group.position.y=d.y+.08+Math.sin(time*3+d.x)*.045;}}
 const P = {
   id: 0, name: 'TÚ', team: 0, kills: 0, deaths: 0, active: true, bcolor: 0xfff060,
   x: 0, y: 0, z: 23, vx: 0, vz: 0, vy: 0, r: 0.4, onGround: true,
@@ -755,6 +772,7 @@ const P = {
   crouch: 0, crouchTarget: 0, aim: false, fireCd: 0, knifeCd: 0, stabT: -1, knifeHit: false,
   lastHit: -99, invT: 0, respawnT: 0, ch: new Character(CHAR_PLAYER)
 };
+initAmmo(P);
 scene.add(P.ch.root);
 
 const muzzleLight = new THREE.PointLight(0xffd070, 0, 9);
@@ -1122,13 +1140,15 @@ class Enemy {
     this.r = 0.42; this.active = true; this.team = 0; this.kills = 0; this.deaths = 0;
     this.bcolor = 0xff3a5a; this.crouch = 0;
     this.lk = { x: 0, z: 0 }; this.hasLk = false;
-    this.as = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: false };
+    this.as = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, reload:-1, dead: false };
+    initAmmo(this);
     this.reset();
   }
   reset() {
     const sp = this.spawn;
     this.x = sp.x; this.z = sp.z; this.y = sp.y; this.vx = this.vz = this.vy = 0; this.onGround = true;
     this.yaw = rnd(-3, 3); this.hp = 3; this.alive = true; this.state = 'patrol';
+    initAmmo(this);
     this.wp = null; this.idleT = rnd(0.2, 1.5); this.sawT = 99; this.hasLk = false;
     this.reactT = 0; this.shootCd = 0; this.aimHead = Math.random() < 0.25; this.shotSoundT = 0; this.muzzleFxT = 0; this.strafe = Math.random() < 0.5 ? 1 : -1; this.strafeT = rnd(0.8, 2);
     this.coverT = 0; this.coverPt = null; this.coverCd = 0; this.stateT = 0; this.stun = 0;
@@ -1282,7 +1302,7 @@ class Enemy {
       if (see) {
         face = Math.atan2(tgt.x - this.x, tgt.z - this.z);
         this.setV(0, 0, dt);                   // se planta y dispara
-        if (this.reactT <= 0 && this.shootCd <= 0 && this.stabT < 0 && !stunned && Math.abs(angDiff(this.yaw, face)) < 0.6) {
+        if(this.reloadT<=0&&this.mag>0&&this.reactT<=0&&this.shootCd<=0&&this.stabT<0&&!stunned&&Math.abs(angDiff(this.yaw,face))<0.6){
           this.fire(tgt, dist);
           this.cvBurst -= 0.09;
         }
@@ -1301,6 +1321,8 @@ class Enemy {
     return face;
   }
   fire(f, dist) {
+    if(this.reloadT>0||this.mag<=0){if(this.mag<=0)beginReload(this);return;}
+    this.mag--;
     const m = this.ch.getMuzzle(tmpV);
     // Puntería exacta: apunta al centro de la cabeza o del torso (al azar) anticipando el movimiento
     const head = this.aimHead;
@@ -1313,6 +1335,7 @@ class Enemy {
     spawnBullet(m.x, m.y, m.z, dx, dy, dz, CFG.enemyBulletSpeed, this, CFG.enemyDmg);
     this.ch.kick = 1; this.ch.muzzleT = 0.06;
     this.shootCd = 0.09; // fuego automático rápido: aproximadamente 11 disparos por segundo
+    if(this.mag<=0&&this.reserve>0)beginReload(this);
     if (this.shotSoundT <= 0) {
       Snd.play('eshot', clamp(1 - Math.hypot(this.x - P.x, this.z - P.z) / 45, 0.12, 0.8));
       this.shotSoundT = 0.12;
@@ -1339,6 +1362,7 @@ class Enemy {
     return false;
   }
   die(head, att) {
+    makeAmmoDrop(this);
     this.alive = false; this.deaths++; this.deadT = 0;
     this.ch.dead = true; this.ch.deathT = 0; this.ch.marker.visible = false;
     const c = this.ch.cfg;
@@ -1366,12 +1390,14 @@ class Enemy {
       if (this.deadT > CFG.enemyRespawn) this.respawn();
       return;
     }
+    updateAmmo(this,dt);
     this.coverCd -= dt; this.stabCd -= dt; this.shootCd -= dt; this.reactT -= dt; this.stun -= dt;
     this.shotSoundT -= dt; this.muzzleFxT -= dt;
     this.avoidT -= dt; this.stateT += dt; this.invT -= dt; this.pathT -= dt; this.threatT -= dt;
     this.moving = false;
     ch.marker.visible = match.teams;
 
+    tryPickupAmmo(this);
     // Percepción
     let tgt = this.tgt;
     if (tgt && (!tgt.alive || !tgt.active)) { tgt = this.tgt = null; this.sees = false; }
@@ -1413,8 +1439,10 @@ class Enemy {
       if (!see && this.sawT > 8 && !this.hasLk) { this.state = 'patrol'; this.wp = null; }
       if (see) {
         faceYaw = Math.atan2(dx, dz);
-        const canFire = this.reactT <= 0 && this.shootCd <= 0 && this.stabT < 0 && !stunned && Math.abs(angDiff(this.yaw, faceYaw)) < 0.6;
-        if (dist < 2.5) {
+        const canFire = this.reloadT<=0&&this.mag>0&&this.reactT<=0&&this.shootCd<=0&&this.stabT<0&&!stunned&&Math.abs(angDiff(this.yaw,faceYaw))<0.6;
+        if(this.reloadT>0){this.setV(0,0,dt);}
+        else if(this.mag<=0&&this.reserve<=0){const supply=closestAmmoDrop(this);if(supply)this.goTo(supply.drop.x,supply.drop.z,stunned?0:6.2,dt);else this.setV(0,0,dt);}
+        else if (dist < 2.5) {
           // A distancia de contacto, prioriza el cuchillo: mata de un solo impacto.
           this.setV(0, 0, dt);
           if (this.stabCd <= 0 && this.reactT <= 0 && !stunned) {
@@ -1489,11 +1517,13 @@ class Enemy {
     else if (spd > 0.6) this.turnTo(Math.atan2(this.vx, this.vz), dt, 9);
 
     physics(this, dt);
+    tryPickupAmmo(this);
     this.sync();
     this.crouch = this.atCover ? 1 : 0;
     as.speed = spd; as.run = spd > 4.5; as.crouch = this.crouch; as.aim = (this.state === 'combat' || this.state === 'cover') && see;
     as.pitch = see ? clamp(Math.atan2((tgt.y + (this.aimHead ? 1.5 : 0.75)) - (this.y + 1.2), dist), -0.5, 0.5) : 0;
-    as.stab = this.stabT >= 0 ? this.stabT / 0.4 : -1; as.dead = false;
+    as.stab = this.stabT >= 0 ? this.stabT / 0.4 : -1;
+    as.reload=this.reloadT>0?1-this.reloadT/RELOAD_TIME:-1;as.dead=false;
     ch.animate(dt, as);
   }
 }
@@ -1524,7 +1554,7 @@ function damagePlayer(n, att) {
   P.ch.flashT = 0.12; P.ch.hitT = 0.25;
   if (time - hurtSndT > 0.25) { Snd.play('hurt', 0.8); hurtSndT = time; }
   if (P.hp <= 0) {
-    P.hp = 0; P.alive = false; P.deaths++; P.respawnT = 2.2;
+    P.hp = 0; makeAmmoDrop(P); P.alive = false; P.deaths++; P.respawnT = 2.2;
     P.stabT = -1; mouse.left = mouse.right = false; P.aim = false;
     P.ch.marker.visible = false;
     Snd.play('death');
@@ -1537,7 +1567,7 @@ function respawnPlayer() {
   const p = findSpawn(P);
   P.x = p.x; P.z = p.z; P.y = p.y; P.vx = P.vz = P.vy = 0; P.onGround = true;
   P.yaw = Math.atan2(-p.x, -p.z); P.cy = P.yaw; P.pitch = 0.12;
-  P.hp = CFG.maxHp; P.alive = true; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0; P.stabT = -1;
+  P.hp = CFG.maxHp; P.alive = true; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0; P.stabT = -1; initAmmo(P);
   P.lastHit = -99; P.invT = 2.5;
   P.ch.revive(); P.ch.flashT = 0;
   cam.init = false; vig = 0; el.vig.style.opacity = 0;
@@ -1572,7 +1602,9 @@ function shootPlayer() {
   if (l < 1.2 || (dx * fx + dy * fy + dz * fz) / l < 0.3) { dx = fx; dy = fy; dz = fz; l = 1; }
   dx /= l; dy /= l; dz /= l;
   if (!P.aim) { const s = 0.012; dx += rnd(-s, s); dy += rnd(-s, s); dz += rnd(-s, s); const n = Math.hypot(dx, dy, dz); dx /= n; dy /= n; dz /= n; }
+  if(P.reloadT>0||P.mag<=0)return;P.mag--;
   spawnBullet(m.x, m.y, m.z, dx, dy, dz, CFG.playerBulletSpeed, P, 1);
+  if(P.mag<=0&&P.reserve>0)beginReload(P);
   burst(m.x, m.y, m.z, 0xffd060, 4, 4, 0.08, 0.18, 0);
   burst(m.x, m.y, m.z, 0x999999, 2, 2, 0.1, 0.35, -2);
   P.ch.kick = 1; P.ch.muzzleT = 0.06;
@@ -1602,6 +1634,7 @@ function doKnife() {
 function updatePlayer(dt) {
   const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), str = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
   P.invT = Math.max(0, P.invT - dt);
+  updateAmmo(P,dt);
   P.crouchTarget = (keys.ShiftLeft || keys.ShiftRight) ? 1 : 0;   // Shift = agacharse
   P.aim = mouse.right;
   if (!P.aim) shoulderSide = 1;   // al volver a apuntar, siempre empieza por el hombro derecho
@@ -1626,11 +1659,12 @@ function updatePlayer(dt) {
 
   // Disparo
   P.fireCd -= dt; P.knifeCd -= dt;
-  if (mouse.left && P.fireCd <= 0 && P.stabT < 0) { shootPlayer(); P.fireCd = CFG.fireRate; }
+  if(P.reloadT<=0&&mouse.left&&P.mag>0&&P.fireCd<=0&&P.stabT<0){shootPlayer();P.fireCd=CFG.fireRate;}
+  if(P.mag<=0&&P.reserve<=0&&!P.ammoAlerted){P.ammoAlerted=true;showMsg('¡SIN MUNICIÓN!',2.2,true);}else if(P.mag>0||P.reserve>0)P.ammoAlerted=false;
   // Cuchillo
   if (pendingKnife) {
     pendingKnife = false;
-    if (P.knifeCd <= 0 && P.stabT < 0) {
+    if (P.reloadT<=0&&P.knifeCd<=0&&P.stabT<0) {
       P.stabT = 0; P.knifeCd = 0.55; P.knifeHit = false; Snd.play('knife');
       activeWeapon = 'knife'; weaponT = 0.7;
       const f = len > 0 ? 1 : 0;
@@ -1648,7 +1682,8 @@ function updatePlayer(dt) {
 
   const spd = Math.hypot(P.vx, P.vz), as = P.as || (P.as = { speed: 0, run: false, crouch: 0, aim: false, pitch: 0, stab: -1, dead: false });
   as.speed = P.onGround ? spd : spd * 0.5; as.run = run; as.crouch = P.crouchTarget; as.aim = P.aim; as.pitch = P.pitch;
-  as.stab = P.stabT >= 0 ? P.stabT / 0.32 : -1; as.dead = false;
+  as.stab = P.stabT >= 0 ? P.stabT / 0.32 : -1;
+  as.reload=P.reloadT>0?1-P.reloadT/RELOAD_TIME:-1;as.dead=false;
   P.ch.animate(dt, as);
 }
 
@@ -1753,12 +1788,14 @@ function updateCamera(dt) {
 const el = {
   hud: $('hud'), vig: $('vignette'), cross: $('crosshair'), hitm: $('hitmarker'),
   hpFill: $('hp-fill'), hpTxt: $('hp-txt'), regen: $('regen'), en: $('en-count'), msg: $('msg'),
+  ammo: $('ammo-count'), reserve: $('ammo-reserve'), reloadFill: $('reload-fill'), reloadLabel: $('reload-label'),
   slotP: $('slot-pistol'), slotK: $('slot-knife'), timer: $('timer'), board: $('board'), feed: $('feed')
 };
 const scr = { title: $('screen-title'), setup: $('screen-setup'), pause: $('screen-pause'), end: $('screen-end') };
 function showScreen(name) { Object.keys(scr).forEach(k => scr[k].classList.toggle('hidden', k !== name)); }
 
 let lastHp = -1, lastKills = -1, lastGap = -1, lastAim = null, lastTimer = '', lastBoard = '', lastFeed = '', boardT = 0;
+let lastAmmoMag=-1,lastAmmoReserve=-1;
 function showMsg(text, dur, big) {
   el.msg.textContent = text; msgT = dur; el.msg.classList.toggle('big', !!big); el.msg.style.opacity = 1;
 }
@@ -1783,6 +1820,10 @@ function updateBoard() {
 }
 function updateHud(force) {
   const hp = Math.ceil(P.hp);
+  el.ammo.textContent=P.mag;el.reserve.textContent=P.reserve;lastAmmoMag=P.mag;lastAmmoReserve=P.reserve;
+  el.ammo.classList.toggle('empty',P.mag<=0);el.reserve.classList.toggle('empty',P.mag<=0&&P.reserve<=0);
+  const reloading=P.reloadT>0;el.reloadFill.style.width=reloading?((1-P.reloadT/RELOAD_TIME)*100)+'%':'0%';
+  el.reloadLabel.textContent=reloading?'RECARGANDO '+P.reloadT.toFixed(1)+' s':(P.mag<=0&&P.reserve<=0?'SIN MUNICIÓN':'');
   if (hp !== lastHp || force) {
     lastHp = hp;
     el.hpFill.style.width = (P.hp / CFG.maxHp * 100) + '%';
@@ -1857,7 +1898,7 @@ function startMatch() {
   const teamSlots = assignTeamSlots(match.total, match.teamSizes);
   for (let i = 0; i < fighters.length; i++) {
     const f = fighters[i];
-    f.active = i < match.total; f.ch.root.visible = f.active; f.team = teamSlots[i] || 0; f.kills = 0; f.deaths = 0; f.alive = false;
+    f.active = i < match.total; f.ch.root.visible = f.active; f.team = teamSlots[i] || 0; f.kills = 0; f.deaths = 0; f.alive = false; initAmmo(f);
     f.ch.marker.material.color.setHex(TEAM_INFO[f.team].hex);
     f.ch.marker.visible = f.active && match.teams;
     if (i === 0) f.bcolor = 0xfff060;
@@ -1865,7 +1906,7 @@ function startMatch() {
   }
   // Jugador
   P.vx = P.vz = P.vy = 0; P.onGround = true; P.pitch = 0.12; P.hp = CFG.maxHp; P.crouch = 0; P.fireCd = 0; P.knifeCd = 0;
-  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; P.aim = false; P.ch.revive(); P.ch.flashT = 0;
+  P.stabT = -1; P.lastHit = -99; P.invT = 2.5; initAmmo(P); P.aim = false; P.ch.revive(); P.ch.flashT = 0;
   const pp = findSpawn(P);
   P.x = pp.x; P.z = pp.z; P.y = pp.y; P.yaw = P.cy = Math.atan2(-pp.x, -pp.z); P.alive = true;
   P.ch.root.position.set(P.x, P.y, P.z); P.ch.root.rotation.y = P.cy;
@@ -1877,6 +1918,7 @@ function startMatch() {
     e.spawn = { x: p.x, z: p.z, y: p.y }; e.reset();
   }
   bullets.forEach(b => { b.active = false; b.m.visible = false; });
+  while(ammoDrops.length)scene.remove(ammoDrops.pop().group);
   particles.forEach(p => { p.on = false; p.m.visible = false; });
   feedItems.length = 0; lastFeed = ''; lastBoard = '';
   vig = 0; camShake = 0; cam.init = false; activeWeapon = 'pistol'; weaponT = 0;
@@ -2099,12 +2141,13 @@ function update(dt) {
       else { f.yaw += dt * 0.3; f.sync(); }
     }
   }
+  if(state==='playing')updateAmmoDrops(dt);
   if (muzzleLight.intensity > 0) muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 40);
   updateParticles(dt);
   if (isFP() && state === 'playing') {
     VM.update(dt, {
       speed: P.onGround ? Math.hypot(P.vx, P.vz) : 0, aim: P.aim, kick: P.ch.kick, flashOn: P.ch.muzzleT > 0,
-      stab: P.stabT >= 0 ? P.stabT / 0.32 : -1, run: !!keys.KeyC
+      stab: P.stabT >= 0 ? P.stabT / 0.32 : -1, reload:P.reloadT>0?1-P.reloadT/RELOAD_TIME:-1, run: !!keys.KeyC
     });
   }
   updateCamera(dt);
