@@ -1973,7 +1973,7 @@ function wireUI() {
   const markSel = () => {
     document.querySelectorAll('#opt-total .opt').forEach(b => b.classList.toggle('sel', +b.dataset.total === setup.total));
     document.querySelectorAll('#opt-mode .opt').forEach(b => b.classList.toggle('sel', (b.dataset.teams === '1') === setup.teams));
-    document.querySelectorAll('#opt-team-count .opt').forEach(b => b.classList.toggle('sel', +b.dataset.teamCount === setup.teamCount));
+    document.querySelectorAll('#opt-team-count .opt').forEach(b => { b.classList.toggle('sel', +b.dataset.teamCount === setup.teamCount); b.disabled = +b.dataset.teamCount > setup.total; });
     teamConfig.hidden = !setup.teams;
     $('mode-desc').textContent = setup.teams
       ? 'Elige 2, 3 o 4 equipos y asigna manualmente sus miembros. El jugador humano siempre pertenece a OMEGA. El fuego amigo no suma kills.'
@@ -1982,7 +1982,7 @@ function wireUI() {
     validateTeams();
   };
   document.querySelectorAll('#opt-total .opt').forEach(b => b.addEventListener('click', () => {
-    setup.total = +b.dataset.total; normalizeTeamSizes(); markSel(); applyPreview();
+    setup.total = +b.dataset.total; setup.teamCount = Math.min(setup.teamCount, setup.total); normalizeTeamSizes(); markSel(); applyPreview();
   }));
   document.querySelectorAll('#opt-mode .opt').forEach(b => b.addEventListener('click', () => {
     setup.teams = b.dataset.teams === '1'; markSel(); applyPreview();
