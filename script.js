@@ -337,140 +337,697 @@ function buildBaseLevel() {
   });
 }
 
-function pixelMaterial(base, dark, light) {
-  const tex = makeTex((g, size) => {
-    R(g,0,0,size,size,base);
-    for(let y=0;y<size;y+=4) for(let x=0;x<size;x+=4) {
-      R(g,x,y,2,2,((x+y)%8===0)?light:dark);
-    }
-    speckle(g,size,22,[dark,light]);
-  },16,true);
-  return new THREE.MeshLambertMaterial({map:tex});
+/* ======================================================================
+   SISTEMA DE MAPAS
+   Cada mapa nuevo es un objeto en MAPS con: name, env (cielo/niebla), build(K) y homes (puntos de inicio).
+   Todos usan el mismo tamaño que el mapa base: arena de 54 x 54 m (límites en +-27).
+   ====================================================================== */
+const MAPS = {};
+const MATCACHE = {};
+const rr = (a) => a[(Math.random() * a.length) | 0];
+// Material con textura pixelada. unit = metros que cubre una repetición de la textura.
+function pmat(draw, size, unit, opts) {
+  const m = new THREE.MeshLambertMaterial(Object.assign({ map: makeTex(draw, size, true) }, opts || {}));
+  m.userData.unit = unit || 2;
+  return m;
 }
-function buildThemeLevel(id) {
-  const mats = {
-    stone: pixelMaterial('#68717b','#46505c','#89939d'),
-    dark: pixelMaterial('#293440','#17232e','#465664'),
-    concrete: pixelMaterial('#b4a58c','#8d806d','#d0c0a3'),
-    sand: pixelMaterial('#c9a15d','#a77c3e','#e1c17b'),
-    jungle: pixelMaterial('#426b3b','#294d2d','#6d9148'),
-    leaf: pixelMaterial('#2e8b52','#1d633d','#58b66b'),
-    lab: pixelMaterial('#a9c4c7','#718e95','#d4e5e3'),
-    mall: pixelMaterial('#a9a9b5','#777c8c','#d6d5df'),
-    wood: pixelMaterial('#79533a','#503421','#a7784e'),
-    glass: new THREE.MeshLambertMaterial({color:0x5caab5,transparent:true,opacity:.58}),
-    neon: new THREE.MeshLambertMaterial({color:0x43e8ed,emissive:0x14565c}),
-    white: pixelMaterial('#d7dce0','#aab2b8','#f4f4ec'),
-    pool: new THREE.MeshLambertMaterial({color:0x168cae,emissive:0x07313d})
+const NBC = {};
+function nb(c) { return NBC[c] || (NBC[c] = new THREE.MeshBasicMaterial({ color: c })); }
+
+function kit() {
+  const K = {};
+  const U = (mat) => (mat.userData && mat.userData.unit) || 2;
+  const mk = (geo, mat, shadow) => {
+    const m = new THREE.Mesh(geo, mat); m.castShadow = shadow; m.receiveShadow = true; mapRoot.add(m); return m;
   };
-  const floorMat = id==='desert'?mats.sand:id==='jungle'?mats.jungle:id==='mall'?mats.mall:mats.concrete;
-  const tiles=14,ts=4, floorMesh=new THREE.InstancedMesh(boxGeo(ts,.5,ts),floorMat,tiles*tiles);
-  const mat4=new THREE.Matrix4(); let k=0;
-  for(let i=0;i<tiles;i++) for(let j=0;j<tiles;j++){mat4.setPosition(-26+i*ts,-.25,-26+j*ts);floorMesh.setMatrixAt(k++,mat4);}
-  floorMesh.receiveShadow=true; mapRoot.add(floorMesh);
-  const outer=new THREE.Mesh(new THREE.PlaneGeometry(400,400),new THREE.MeshLambertMaterial({color:id==='jungle'?0x172b1d:id==='desert'?0x6e4a29:0x171b29}));
-  outer.rotation.x=-Math.PI/2;outer.position.y=-.6;mapRoot.add(outer);
-  const wallMat=id==='desert'?mats.concrete:id==='jungle'?mats.jungle:id==='mall'?mats.mall:mats.white;
-  addSolid(0,-28,58,2,6,wallMat);addSolid(0,28,58,2,6,wallMat);addSolid(-28,0,2,58,6,wallMat);addSolid(28,0,2,58,6,wallMat);
-  const stairZ=(x,z,width,count,stepH,dir,mat)=>{
-    for(let i=0;i<count;i++)addSolid(x,z+dir*(i*.82),width,.9,(i+1)*stepH,mat);
+  // Bloque sólido con colisión (desde el suelo hasta y0+h)
+  K.solid = (cx, cz, w, d, h, mat, y0) => {
+    y0 = y0 || 0;
+    const m = mk(boxGeo(w, h, d, U(mat)), mat, true);
+    m.position.set(cx, y0 + h / 2, cz);
+    colliders.push({ x0: cx - w / 2, x1: cx + w / 2, z0: cz - d / 2, z1: cz + d / 2, top: y0 + h });
+    return m;
   };
-  const stairX=(x,z,depth,count,stepH,dir,mat)=>{
-    for(let i=0;i<count;i++)addSolid(x+dir*(i*.82),z,.9,depth,(i+1)*stepH,mat);
+  K.rect = (x0, z0, x1, z1, h, mat, y0) => K.solid((x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, h, mat, y0);
+  // Decoración sin colisión con textura a escala
+  K.panel = (cx, cy, cz, w, h, d, mat) => {
+    const m = mk(boxGeo(w, h, d, U(mat)), mat, false); m.position.set(cx, cy, cz); return m;
   };
-  const platform=(x,z,w,d,height,mat)=>addSolid(x,z,w,d,.28,mat,height);
-  const tree=(x,z,size)=>{
-    addSolid(x,z,size*.22,size*.22,2.1,mats.wood);
-    addDeco(x,3.15,z,size,size*.8,size,mats.leaf);
-    addDeco(x+size*.22,3.65,z-size*.18,size*.58,size*.52,size*.62,mats.jungle);
+  K.glow = (cx, cy, cz, w, h, d, color) => {
+    const m = new THREE.Mesh(unitBox, nb(color)); m.scale.set(w, h, d); m.position.set(cx, cy, cz); mapRoot.add(m); return m;
   };
-  const crate=(x,z,w=1.6,h=1.6,d=w)=>addSolid(x,z,w,d,h,mats.wood);
-  const windowStrip=(x,y,z,w,d,color)=>addDeco(x,y,z,w,.16,d,color);
-  if(id==='jungle'){
-    // Jungle exterior: winding lanes, dense cover and a raised crossing.
-    for(const p of [[-22,-20],[-18,-9],[-23,4],[-18,19],[-9,-23],[-7,21],[1,-23],[5,21]])tree(p[0],p[1],3.2);
-    addSolid(-17,-2,7,1.2,2.2,mats.stone);addSolid(-12,10,1.2,9,2.5,mats.stone);
-    addSolid(-21,12,1.2,8,2.4,mats.jungle);addSolid(-8,-15,1.2,9,2.2,mats.stone);
-    crate(-13,-12);crate(-5,-21);crate(-22,22);crate(-8,17);
-    // Lab building on the east, with two rooms and a covered central corridor.
-    addSolid(14,-13,22,1.2,5,mats.lab);addSolid(14,13,22,1.2,5,mats.lab);
-    addSolid(25,0,1.2,27,5,mats.lab);addSolid(3,0,1.2,27,5,mats.lab);
-    addSolid(14,-5,1.0,9,3.4,mats.dark);addSolid(14,7,1.0,9,3.4,mats.dark);
-    addSolid(8,0,1,1,4.2,mats.lab);addSolid(20,0,1,1,4.2,mats.lab);
-    for(const x of [6,12,18,23])windowStrip(x,3.2,-12,2.4,.08,mats.neon);
-    for(const z of [-8,0,8])addSolid(8,z,2.2,1.5,1.25,mats.dark);
-    // Raised canopy bridge joins the lab to the jungle ridge.
-    platform(-1,0,18,4,2.4,mats.stone);stairX(-14,0,3.5,7,.34,1,mats.stone);stairX(9,0,3.5,7,.34,1,mats.lab);
-    addSolid(-2,-9,7,1.1,1.5,mats.wood);addSolid(-2,9,7,1.1,1.5,mats.wood);
-    for(const p of [[-1,-18],[5,-20],[0,18],[10,20],[23,19]])tree(p[0],p[1],2.7);
-    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[-24,24,0],[24,-24,0],[24,24,0],[-5,-24,0],[5,24,0],[-24,0,0],[24,0,0],[-9,8,0],[9,-8,0],[-3,0,2.4],[8,5,0]);
-  } else if(id==='desert'){
-    // Compact old-town grid with offset alleys and rooftop combat.
-    const buildings=[[-18,-17,10,9,6],[-4,-19,8,10,5],[16,-17,10,9,7],[-19,3,9,10,5],[18,4,10,11,6],[-15,20,12,7,5],[4,20,10,8,6],[20,21,7,7,5]];
-    buildings.forEach(([x,z,w,d,h],i)=>{
-      addSolid(x,z,w,1.1,h,mats.concrete);addSolid(x-w/2,z+d/2,w,1.1,h,mats.concrete);
-      addSolid(x-w/2,z,1.1,d,h,mats.concrete);addSolid(x+w/2,z,1.1,d,h,mats.concrete);
-      addSolid(x,z,2.4,2.4,1.5,mats.wood);
-      windowStrip(x,h*.72,z-d/2-.06,w*.55,.08,mats.dark);
-      if(i%2===0){stairZ(x+w/2+1,z-d/2+1,2.4,6,.45,1,mats.sand);platform(x+w/2+1,z+2,3,4,2.7,mats.concrete);}
-    });
-    // Sandstone walls and central market cover.
-    addSolid(0,-7,15,1.1,2.2,mats.concrete);addSolid(-7,1,1.1,13,2.3,mats.concrete);addSolid(8,8,1.1,11,2.4,mats.concrete);
-    crate(-3,-2);crate(3,-2);crate(0,5);crate(12,-5);crate(-12,10);
-    addSolid(0,0,5,5,1.5,mats.wood);addDeco(0,1.8,0,5.6,.25,5.6,mats.sand);
-    MAP_HOME_DATA.splice(0,12,[-24,-24,0],[24,-24,0],[-24,24,0],[24,24,0],[-12,-10,0],[12,-10,0],[-12,12,0],[12,13,0],[-3,12,0],[3,12,0],[-3,-12,0],[3,-12,0]);
-  } else if(id==='mall'){
-    // Shopping mall: ring of stores around an open atrium, upper galleries.
-    addSolid(0,-25,48,1.2,6,mats.mall);addSolid(0,25,48,1.2,6,mats.mall);
-    addSolid(-25,0,1.2,48,6,mats.mall);addSolid(25,0,1.2,48,6,mats.mall);
-    for(const x of [-18,-9,9,18]){
-      addSolid(x,-17,6,1,4,mats.dark);addSolid(x,17,6,1,4,mats.dark);
-      addDeco(x,3.1,-16.35,3.5,.18,.12,mats.neon);addDeco(x,3.1,17.65,3.5,.18,.12,mats.neon);
+  // Zona de suelo con otro material (losa muy fina sin colisión)
+  K.decal = (x0, z0, x1, z1, mat, y) => {
+    const m = mk(boxGeo(x1 - x0, 0.05, z1 - z0, U(mat)), mat, false);
+    m.castShadow = false; m.position.set((x0 + x1) / 2, (y || 0) + 0.025, (z0 + z1) / 2); return m;
+  };
+  K.floor = (mat) => {
+    const tiles = 14, ts = 4, u = U(mat);
+    const fm = new THREE.InstancedMesh(boxGeo(ts, 0.5, ts, u), mat, tiles * tiles);
+    const m4 = new THREE.Matrix4(), col = new THREE.Color();
+    let k = 0;
+    for (let i = 0; i < tiles; i++) for (let j = 0; j < tiles; j++) {
+      m4.setPosition(-26 + i * ts, -0.25, -26 + j * ts); fm.setMatrixAt(k, m4);
+      const v = 0.9 + ((i * 7 + j * 5) % 4) * 0.035; col.setRGB(v, v, v); fm.setColorAt(k, col); k++;
     }
-    // Shop islands and low counters.
-    for(const p of [[-17,-7],[-8,-8],[9,-8],[17,-7],[-17,8],[-8,8],[9,8],[17,8]])addSolid(p[0],p[1],4.8,3.2,2.2,mats.white);
-    addSolid(-22,0,1.2,13,4,mats.mall);addSolid(22,0,1.2,13,4,mats.mall);
-    addSolid(-15,0,5,1,1.2,mats.dark);addSolid(15,0,5,1,1.2,mats.dark);
-    // Two upper balconies, leaving the central atrium open.
-    platform(-15,0,8,38,3.2,mats.mall);platform(15,0,8,38,3.2,mats.mall);
-    stairZ(-15,-21,4,8,.37,1,mats.mall);stairZ(15,21,4,8,.37,-1,mats.mall);
-    addSolid(-15,-18,8,1,1.1,mats.dark,3.2);addSolid(15,18,8,1,1.1,mats.dark,3.2);
-    for(const x of [-23,-7,7,23])addSolid(x,0,1,1,5,mats.mall);
-    addDeco(0,5.5,0,8,.3,8,mats.neon);addDeco(0,3.2,0,7,.16,7,mats.dark);
-    MAP_HOME_DATA.splice(0,12,[-21,-22,0],[21,-22,0],[-21,22,0],[21,22,0],[-15,-10,3.2],[-15,10,3.2],[15,-10,3.2],[15,10,3.2],[-5,-18,0],[5,-18,0],[-5,18,0],[5,18,0]);
-  } else if(id==='mansion'){
-    // Contemporary villa with open-plan rooms, garden, pool and upper terrace.
-    addSolid(0,-21,34,1.2,5,mats.white);addSolid(-17,-5,1.2,33,5,mats.white);addSolid(17,-5,1.2,33,5,mats.white);
-    addSolid(-9,5,1.0,18,3.5,mats.white);addSolid(8,5,1.0,18,3.5,mats.white);
-    addSolid(0,13,34,1.2,5,mats.white);
-    // Interior partitions create rooms and short flanking routes.
-    addSolid(-9,-12,1,10,3.2,mats.wood);addSolid(8,-12,1,10,3.2,mats.wood);
-    addSolid(0,-5,12,1,2.6,mats.wood);addSolid(-12,2,7,1,2.5,mats.wood);addSolid(12,2,7,1,2.5,mats.wood);
-    addSolid(-4,-15,2.2,2.2,1.2,mats.dark);addSolid(5,-15,2.2,2.2,1.2,mats.dark);
-    // Raised second-floor terrace over two wings.
-    platform(-10,-5,10,18,3.0,mats.white);platform(10,-5,10,18,3.0,mats.white);
-    stairZ(-10,7,4,8,.36,-1,mats.white);stairZ(10,7,4,8,.36,-1,mats.white);
-    addSolid(-10,-14,9,1,1.1,mats.dark,3);addSolid(10,-14,9,1,1.1,mats.dark,3);
-    // Pool and garden cover in the rear courtyard.
-    addSolid(0,20,15,8,.35,mats.pool);addDeco(0,.12,20,13,.08,6,mats.neon);
-    addSolid(-21,19,1,13,2,mats.jungle);addSolid(21,19,1,13,2,mats.jungle);
-    for(const p of [[-22,-22],[22,-22],[-22,22],[22,22],[-22,0],[22,0]]){addDeco(p[0],1.7,p[1],2.6,3.4,2.6,mats.leaf);}
-    crate(-5,9);crate(5,9);addSolid(0,-24,10,1.1,2.2,mats.wood);
-    windowStrip(-10,3.4,-20,8,.08,mats.glass);windowStrip(10,3.4,-20,8,.08,mats.glass);
-    MAP_HOME_DATA.splice(0,12,[-23,-24,0],[23,-24,0],[-23,24,0],[23,24,0],[-10,-5,3],[10,-5,3],[-10,7,0],[10,7,0],[-5,0,0],[5,0,0],[-22,10,0],[22,10,0]);
+    fm.instanceMatrix.needsUpdate = true; if (fm.instanceColor) fm.instanceColor.needsUpdate = true;
+    fm.receiveShadow = true; mapRoot.add(fm);
+  };
+  K.ground = (color) => {
+    const o = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshLambertMaterial({ color: color }));
+    o.rotation.x = -Math.PI / 2; o.position.y = -0.6; mapRoot.add(o);
+  };
+  K.border = (mat, h) => {
+    K.solid(0, -28, 58, 2, h, mat); K.solid(0, 28, 58, 2, h, mat);
+    K.solid(-28, 0, 2, 58, h, mat); K.solid(28, 0, 2, 58, h, mat);
+  };
+  // Muros con huecos (puertas). Los dinteles son solo decorativos.
+  K.wallX = (x0, x1, z, t, h, mat, gaps, lintel) => {
+    let cur = x0; const g = (gaps || []).slice().sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < g.length; i++) {
+      if (g[i][0] > cur) K.rect(cur, z - t / 2, g[i][0], z + t / 2, h, mat);
+      if (lintel && h > 3.0) K.panel((g[i][0] + g[i][1]) / 2, (3.0 + h) / 2, z, g[i][1] - g[i][0], h - 3.0, t, lintel);
+      cur = g[i][1];
+    }
+    if (x1 > cur) K.rect(cur, z - t / 2, x1, z + t / 2, h, mat);
+  };
+  K.wallZ = (z0, z1, x, t, h, mat, gaps, lintel) => {
+    let cur = z0; const g = (gaps || []).slice().sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < g.length; i++) {
+      if (g[i][0] > cur) K.rect(x - t / 2, cur, x + t / 2, g[i][0], h, mat);
+      if (lintel && h > 3.0) K.panel(x, (3.0 + h) / 2, (g[i][0] + g[i][1]) / 2, t, h - 3.0, g[i][1] - g[i][0], lintel);
+      cur = g[i][1];
+    }
+    if (z1 > cur) K.rect(x - t / 2, cur, x + t / 2, z1, h, mat);
+  };
+  // Hueco rectangular hueco (edificio con paredes): hollow(x0,z0,x1,z1,t,h,mat,{n:[gaps],s:[gaps],w:[gaps],e:[gaps]})
+  K.hollow = (x0, z0, x1, z1, t, h, mat, g, lintel) => {
+    g = g || {};
+    K.wallX(x0, x1, z0 + t / 2, t, h, mat, g.n, lintel);
+    K.wallX(x0, x1, z1 - t / 2, t, h, mat, g.s, lintel);
+    K.wallZ(z0 + t, z1 - t, x0 + t / 2, t, h, mat, g.w, lintel);
+    K.wallZ(z0 + t, z1 - t, x1 - t / 2, t, h, mat, g.e, lintel);
+  };
+  // Escalera hasta una plataforma: axis 'x' => el borde de la plataforma está en x=edge;
+  // out = sentido (+1/-1) hacia donde baja la escalera; c = centro en el otro eje; H = altura.
+  K.stairs = (axis, edge, out, c, width, H, mat) => {
+    const n = Math.ceil(H / 0.45), rise = H / n;
+    for (let j = 1; j <= n; j++) {
+      const dist = 0.45 + (n - j) * 0.82;
+      if (axis === 'x') K.solid(edge + out * dist, c, 0.9, width, j * rise, mat);
+      else K.solid(c, edge + out * dist, width, 0.9, j * rise, mat);
+      colliders[colliders.length - 1].stair = true;
+    }
+    return n * 0.82 + 0.1;
+  };
+  K.lights = (hemiSky, hemiGround, hemiI, sunColor, sunI, sunPos) => {
+    mapRoot.add(new THREE.HemisphereLight(hemiSky, hemiGround, hemiI));
+    const sun = new THREE.DirectionalLight(sunColor, sunI);
+    sun.position.set(sunPos[0], sunPos[1], sunPos[2]); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const sc = sun.shadow.camera; sc.left = -44; sc.right = 44; sc.top = 44; sc.bottom = -44; sc.near = 5; sc.far = 120;
+    sun.shadow.bias = -0.0008; mapRoot.add(sun);
+  };
+  K.point = (color, intensity, dist, x, y, z) => {
+    const l = new THREE.PointLight(color, intensity, dist); l.position.set(x, y, z); mapRoot.add(l);
+  };
+  K.tree = (x, z, sz, T) => {
+    K.solid(x, z, 0.9, 0.9, 4.4, T.bark);
+    K.panel(x, 5.2, z, sz, 1.6, sz, T.leaf);
+    K.panel(x + sz * 0.18, 6.5, z - sz * 0.14, sz * 0.62, 1.3, sz * 0.62, T.leaf);
+  };
+  return K;
+}
+
+// Cúpula de cielo con degradado y nubes de bloques
+function skyDome(top, horizon, clouds) {
+  const R0 = 125, g = new THREE.SphereGeometry(R0, 20, 12), pos = g.attributes.position, col = [];
+  const ct = new THREE.Color(top), ch = new THREE.Color(horizon), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = clamp((pos.getY(i) / R0 + 0.05) / 0.9, 0, 1);
+    c.copy(ch).lerp(ct, Math.pow(t, 0.7)); col.push(c.r, c.g, c.b);
   }
-  const sky = new THREE.HemisphereLight(id==='jungle'?0xc4e8cf:0xd9e4ff,0x303040,1.05);mapRoot.add(sky);
-  const sun=new THREE.DirectionalLight(id==='desert'?0xffd49a:0xfff0dc,1.0);sun.position.set(18,42,12);sun.castShadow=true;sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-42;sun.shadow.camera.right=42;sun.shadow.camera.top=42;sun.shadow.camera.bottom=-42;sun.shadow.camera.far=110;mapRoot.add(sun);
-  if(id==='jungle'){for(const p of [[-19,4],[-7,-18],[0,21],[21,-20]]){const l=new THREE.PointLight(0x55ff9a,.55,13);l.position.set(p[0],4,p[1]);mapRoot.add(l);}}
-  if(id==='mall'){for(const x of [-18,-9,9,18]){const l=new THREE.PointLight(0x54dff2,.45,12);l.position.set(x,5,0);mapRoot.add(l);}}
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  m.renderOrder = -2; mapRoot.add(m);
+  if (clouds) {
+    const cm = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+    for (let i = 0; i < 14; i++) {
+      const a = rnd(0, Math.PI * 2), r = rnd(45, 95), y = rnd(32, 55);
+      const grp = new THREE.Group();
+      for (let k = 0; k < 4; k++) {
+        const b = new THREE.Mesh(unitBox, cm); b.scale.set(rnd(8, 16), rnd(2.5, 4), rnd(6, 10)); b.position.set(k * 6 - 9, rnd(-1, 1), rnd(-3, 3)); grp.add(b);
+      }
+      grp.position.set(Math.cos(a) * r, y, Math.sin(a) * r); grp.rotation.y = rnd(0, 3); mapRoot.add(grp);
+    }
+  }
+}
+
+/* ------------------------------------------------- registro y carga de mapas */
+const MAP_LIST = [
+  { id: 'base', name: 'MAPA BASE' },
+  { id: 'jungle', name: 'GUARIDA EN LA JUNGLA' },
+  { id: 'desert', name: 'CIUDAD DESÉRTICA' },
+  { id: 'mansion', name: 'MANSIÓN MODERNA' },
+  { id: 'mall', name: 'CENTRO COMERCIAL' }
+];
+const BASE_HOMES = [[0, 23, 0], [-17, -20, 0], [14, 17.5, 0], [0, -15, 1.5], [22, -18, 0], [-23, 14, 0], [8, -24, 0], [-22, -4, 0], [6, 12, 0], [-8, -17, 0], [23, 5, 0], [-4, 24, 0]];
+function applyEnvironment(id) {
+  const d = MAPS[id];
+  if (!d) { scene.background = new THREE.Color(0x0b0e1c); scene.fog = new THREE.Fog(0x0b0e1c, 38, 95); return; }
+  scene.background = new THREE.Color(d.env.fog[0]);
+  scene.fog = new THREE.Fog(d.env.fog[0], d.env.fog[1], d.env.fog[2]);
+}
+function disposeMapRoot(root) {
+  root.traverse(o => { if (o.geometry && o.geometry !== unitBox) o.geometry.dispose(); });
 }
 function buildLevel(id) {
-  selectedMap=id||'base';
-  if(mapRoot)scene.remove(mapRoot);
-  mapRoot=new THREE.Group();scene.add(mapRoot);colliders.length=0;
-  if(selectedMap==='base'){MAP_HOME_DATA.splice(0,MAP_HOME_DATA.length,...[[0,23,0],[-17,-20,0],[14,17.5,0],[0,-15,1.5],[22,-18,0],[-23,14,0],[8,-24,0],[-22,-4,0],[6,12,0],[-8,-17,0],[23,5,0],[-4,24,0]]);buildBaseLevel();return;}
-  buildThemeLevel(selectedMap);
+  selectedMap = MAPS[id] ? id : 'base';
+  if (mapRoot) { scene.remove(mapRoot); disposeMapRoot(mapRoot); }
+  mapRoot = new THREE.Group(); scene.add(mapRoot); colliders.length = 0;
+  applyEnvironment(selectedMap);
+  if (selectedMap === 'base') {
+    MAP_HOME_DATA.splice(0, MAP_HOME_DATA.length, ...BASE_HOMES.map(h => h.slice()));
+    buildBaseLevel(); return;
+  }
+  const d = MAPS[selectedMap], K = kit();
+  if (d.env.sky) skyDome(d.env.sky[0], d.env.sky[1], d.env.clouds);
+  d.build(K);
+  MAP_HOME_DATA.splice(0, MAP_HOME_DATA.length, ...d.homes.map(h => h.slice()));
 }
+
+/* ================================================== MAPA: GUARIDA EN LA JUNGLA */
+function jungleT() {
+  if (MATCACHE.jungle) return MATCACHE.jungle;
+  const T = {};
+  T.grass = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#3f7b35');
+    for (let i = 0; i < 90; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 1, 2 + ((Math.random() * 2) | 0), rr(['#2f6a2c', '#4c9040', '#5aa84a', '#356f30']));
+    speckle(g, s, 14, ['#79b95a', '#2a5a28']);
+  }, 32, 4);
+  T.dirt = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#8b6b47'); speckle(g, s, 80, ['#745630', '#9d7c55', '#6a4e2c']);
+    for (let i = 0; i < 7; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 2, 2, '#b0a290');
+  }, 32, 4);
+  T.rock = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#6c7567');
+    for (let i = 0; i < 9; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 5 + ((Math.random() * 6) | 0), 3 + ((Math.random() * 4) | 0), rr(['#5a6456', '#7b8575', '#566052']));
+    for (let i = 0; i < 5; i++) R(g, (Math.random() * s) | 0, (Math.random() * 8) | 0, 6, 3, '#4f7a3a');
+    R(g, 0, 0, s, 1, '#8a9484');
+    for (let i = 0; i < 4; i++) R(g, (Math.random() * s) | 0, 10, 1, 10, '#3e4639');
+  }, 32, 2);
+  T.temple = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#8e9a80');
+    for (let y = 0; y < s; y += 8) { R(g, 0, y, s, 1, '#5d6b58'); for (let x = ((y / 8) % 2) * 8; x < s; x += 16) R(g, x, y, 1, 8, '#5d6b58'); }
+    for (let i = 0; i < 6; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 4, 2, '#4f7a3a');
+    R(g, 13, 13, 6, 6, '#6d7a63'); R(g, 15, 15, 2, 2, '#33e0d0');
+  }, 32, 2);
+  T.bark = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#5b3c22');
+    for (let x = 0; x < s; x += 3) { R(g, x, 0, 1, s, '#3d2815'); R(g, x + 1, 0, 1, s, '#7a5232'); }
+    speckle(g, s, 10, ['#2c1c0e']);
+  }, 16, 2);
+  T.leaf = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#2b7a3c');
+    for (let i = 0; i < 10; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 3, 3, rr(['#3fa055', '#1f5c2e', '#48b062']));
+  }, 16, 2);
+  T.vine = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#355f2b');
+    for (let x = 1; x < s; x += 4) R(g, x, 0, 1, 8 + ((Math.random() * 20) | 0), '#4c8a3a');
+    speckle(g, s, 16, ['#244a22', '#5aa84a']);
+  }, 16, 2);
+  T.labWall = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#d6e2e4');
+    R(g, 0, 0, s, 2, '#8aa4aa'); R(g, 0, 16, s, 2, '#8aa4aa'); R(g, 0, 0, 2, s, '#8aa4aa'); R(g, 16, 0, 2, s, '#8aa4aa');
+    R(g, 0, 24, s, 8, '#4f6e76'); R(g, 0, 22, s, 1, '#22d3ee');
+    R(g, 4, 6, 7, 5, '#2a3a42'); R(g, 5, 7, 5, 3, '#22d3ee');
+    [[3, 13], [28, 13], [3, 28], [28, 28]].forEach(p => R(g, p[0], p[1], 2, 2, '#6f8c93'));
+  }, 32, 4);
+  T.labFloor = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#1b242c');
+    for (let ty = 0; ty < 2; ty++) for (let tx = 0; tx < 2; tx++) {
+      R(g, tx * 16 + 1, ty * 16 + 1, 14, 14, (tx + ty) % 2 ? '#2d3a46' : '#34424e');
+      R(g, tx * 16 + 2, ty * 16 + 2, 3, 1, '#22d3ee');
+    }
+    speckle(g, s, 30, ['#3b4c5b', '#26323d']);
+  }, 32, 4);
+  T.rack = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#222b36'); R(g, 0, 0, s, 1, '#47576a'); R(g, 0, s - 1, s, 1, '#11161c');
+    for (let y = 2; y < s - 2; y += 3) {
+      R(g, 2, y, 12, 2, '#10161d');
+      for (let x = 3; x < 13; x += 3) if (Math.random() < 0.7) R(g, x, y, 1, 1, rr(['#3dff7a', '#22d3ee', '#ff5050', '#ffd23f']));
+    }
+  }, 16, 2);
+  T.plate = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#46505c'); R(g, 1, 1, s - 2, s - 2, '#525e6c');
+    [[2, 2], [12, 2], [2, 12], [12, 12]].forEach(p => R(g, p[0], p[1], 2, 2, '#8896a6'));
+    R(g, 0, 7, s, 2, '#3a434d');
+  }, 16, 2);
+  T.deck = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#3c444d');
+    for (let y = 0; y < s; y += 4) for (let x = 0; x < s; x += 4) R(g, x + 1, y + 1, 2, 2, '#14181c');
+    R(g, 0, 0, s, 1, '#5e6a77');
+  }, 16, 2);
+  T.hazard = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#1a1a1a');
+    for (let i = -s; i < s * 2; i += 8) for (let k = 0; k < 4; k++) R(g, i + k, 0, 1, 1, '#ffcc00');
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) if (((x + y) >> 2) % 2 === 0) R(g, x, y, 1, 1, '#ffcc00');
+  }, 16, 2);
+  MATCACHE.jungle = T; return T;
+}
+
+MAPS.jungle = {
+  name: 'GUARIDA EN LA JUNGLA',
+  env: { sky: [0x3a96b4, 0xcdebd2], clouds: true, fog: [0x9fcfb0, 36, 105] },
+  homes: [[-24, -20, 0], [-24, 22, 0], [-12, -6, 0], [-8, 22, 0], [-3, -14, 0], [-3, 16, 0], [9, -14, 0], [9, 14, 0], [16, -12, 0], [16, 12, 0], [24, -15, 0], [24, 16, 0]],
+  build(K) {
+    const T = jungleT();
+    K.ground(0x203a24); K.floor(T.grass);
+    // Caminos y suelos
+    K.decal(-27, -1.7, 5.5, 1.7, T.dirt);
+    K.decal(-5.5, -26, -2.5, -1.7, T.dirt);
+    K.decal(-3, 1.7, 0, 12, T.dirt);
+    K.decal(6, -21.5, 27, 21.5, T.labFloor);
+    K.decal(6.5, -3, 12.4, 3, T.deck);
+    K.decal(12.8, -21, 20.7, -15.2, T.hazard, 0.01);
+    K.border(T.rock, 6);
+    K.panel(26.85, 2.5, 0, 0.3, 5, 43, T.labWall);
+
+    // ---- LA GUARIDA (este): muros exteriores con tres accesos
+    K.wallZ(-22.5, 22.5, 6, 1, 5, T.labWall, [[-3, 3]], T.plate);
+    K.wallX(5.5, 27, -22, 1, 5, T.labWall, [[8, 11]], T.plate);
+    K.wallX(5.5, 27, 22, 1, 5, T.labWall, [[8, 11]], T.plate);
+    // Divisiones interiores: ala oeste | sala central | ala este
+    K.wallZ(-21.5, 21.5, 12, 0.8, 4.6, T.labWall, [[-13, -10], [-3, 3], [10, 13]], T.plate);
+    K.wallZ(-21.5, 21.5, 21.5, 0.8, 4.6, T.labWall, [[-13, -10], [-3, 3], [10, 13]], T.plate);
+    K.wallX(6.5, 11.6, -8, 0.8, 4.6, T.labWall, [[8, 10.5]], T.plate);
+    K.wallX(6.5, 11.6, 8, 0.8, 4.6, T.labWall, [[8, 10.5]], T.plate);
+    K.wallX(21.9, 27, -8, 0.8, 4.6, T.labWall, [[23, 25.5]], T.plate);
+    K.wallX(21.9, 27, 8, 0.8, 4.6, T.labWall, [[23, 25.5]], T.plate);
+    // Sala central: reactor, racks de servidores y dos cubiertas elevadas con escalera
+    K.rect(14.4, -2.6, 19.2, 2.6, 3.0, T.plate);
+    K.glow(16.8, 3.1, 0, 3.4, 0.2, 3.4, 0x22d3ee);
+    K.glow(14.35, 1.6, 0, 0.1, 2.2, 3.6, 0x22d3ee); K.glow(19.25, 1.6, 0, 0.1, 2.2, 3.6, 0x22d3ee);
+    for (const z of [-8, 8]) for (const x of [14.2, 17.0, 19.8]) K.rect(x - 0.8, z - 0.6, x + 0.8, z + 0.6, 2.2, T.rack);
+    K.rect(12.8, -21.0, 20.7, -15.2, 2.7, T.deck);
+    K.stairs('z', -15.2, 1, 16.75, 3, 2.7, T.deck);
+    K.rect(12.8, -15.6, 15.1, -15.2, 1.0, T.plate, 2.7); K.rect(18.4, -15.6, 20.7, -15.2, 1.0, T.plate, 2.7);
+    K.rect(13.6, -20.4, 15.4, -19.0, 1.0, T.rack, 2.7); K.rect(18.0, -20.4, 19.8, -19.0, 1.0, T.rack, 2.7);
+    K.rect(12.8, 15.2, 20.7, 21.0, 2.7, T.deck);
+    K.stairs('z', 15.2, -1, 16.75, 3, 2.7, T.deck);
+    K.rect(12.8, 15.2, 15.1, 15.6, 1.0, T.plate, 2.7); K.rect(18.4, 15.2, 20.7, 15.6, 1.0, T.plate, 2.7);
+    K.rect(13.6, 19.0, 15.4, 20.4, 1.0, T.rack, 2.7); K.rect(18.0, 19.0, 19.8, 20.4, 1.0, T.rack, 2.7);
+    // Ala oeste: almacén norte, vestíbulo del portón, laboratorio sur
+    K.rect(7, -20.2, 8.8, -18.4, 1.6, M.crate); K.rect(7, -18.4, 8.2, -17.2, 1.0, M.crate); K.rect(10.7, -20.5, 11.5, -15.5, 2.0, T.rack);
+    K.rect(8.7, -5.3, 9.9, -4.1, 4.6, T.plate); K.rect(8.7, 4.1, 9.9, 5.3, 4.6, T.plate); K.rect(10.2, -1, 11.4, 1, 1.1, T.plate);
+    K.rect(7, 18.4, 8.8, 20.2, 1.6, M.crate); K.rect(7, 17.2, 8.2, 18.4, 1.0, M.crate); K.rect(10.7, 15.5, 11.5, 20.5, 2.0, T.rack);
+    // Ala este: armería, cámara acorazada y laboratorio
+    K.rect(22.6, -20.5, 23.5, -14, 1.4, T.rack); K.rect(25, -20.5, 26.8, -18.7, 1.6, M.crate); K.rect(25.3, -13, 26.8, -11.5, 1.2, M.crate);
+    K.rect(24, -2.5, 26.8, 2.5, 2.8, T.plate); K.glow(23.95, 1.5, 0, 0.1, 2.4, 2.6, 0xff4040);
+    K.rect(22.6, 11.5, 23.8, 18, 1.0, T.deck); K.rect(25, 11.5, 26.2, 18, 1.0, T.deck); K.rect(24.2, 19.5, 25.4, 20.7, 2.6, T.plate);
+    K.glow(24.8, 2.7, 20.1, 1.2, 0.1, 1.2, 0x3dff7a);
+
+    // ---- LA JUNGLA (oeste)
+    // Torres de vigilancia junto al portón
+    for (const s of [-1, 1]) {
+      const zc = s * 9.1;
+      K.rect(1.5, zc - 1.9, 5.0, zc + 1.9, 2.7, T.rock);
+      K.stairs('x', 1.5, -1, zc, 3, 2.7, T.rock);
+      K.rect(4.6, zc - 1.9, 5.0, zc + 1.9, 1.0, T.vine, 2.7);
+      K.rect(1.5, Math.min(zc + s * 1.6, zc + s * 1.9), 3.5, Math.max(zc + s * 1.6, zc + s * 1.9), 1.0, T.vine, 2.7);
+    }
+    // Cresta rocosa al norte con mirador
+    K.rect(-25, -26.5, -8, -22.5, 3.0, T.rock);
+    K.stairs('x', -8, 1, -24.5, 3, 3.0, T.rock);
+    K.rect(-18, -26.5, -16.5, -25, 1.3, T.rock, 3.0); K.rect(-12, -26.5, -10.5, -25.2, 1.1, T.rock, 3.0);
+    K.rect(-23, -23.2, -22, -22.5, 0.9, T.vine, 3.0);
+    // Templo en ruinas (pirámide escalonada con pilares)
+    K.rect(-23, 9, -11, 21, 0.5, T.temple);
+    K.rect(-21, 11, -13, 19, 1.0, T.temple);
+    K.rect(-19.5, 12.5, -14.5, 17.5, 1.5, T.temple);
+    K.rect(-18.5, 13.5, -15.5, 16.5, 2.0, T.temple);
+    for (const p of [[-20.5, 11.5], [-13.5, 11.5], [-20.5, 18.5], [-13.5, 18.5]]) K.rect(p[0] - 0.55, p[1] - 0.55, p[0] + 0.55, p[1] + 0.55, 3.8, T.temple);
+    K.glow(-17, 2.15, 15, 1.6, 0.2, 1.6, 0x33e0d0);
+    // Rocas, troncos caídos y muros de lianas
+    K.rect(-15.5, -6, -12.5, -3.8, 2.2, T.rock); K.rect(-13, -3.8, -11.2, -2.2, 1.4, T.rock);
+    K.rect(-26.5, -13, -23.5, -10.5, 2.0, T.rock); K.rect(-9, 22, -6, 24.5, 2.0, T.rock);
+    K.rect(-9, -9, -6.5, -7, 1.6, T.rock);
+    K.rect(-16, -12.6, -10, -11.4, 1.0, T.bark); K.rect(-9.4, 3, -8.2, 8.5, 1.0, T.bark); K.rect(-25.5, 3.5, -19.5, 4.7, 1.0, T.bark);
+    K.rect(-8, 11, -3, 11.8, 2.4, T.vine); K.rect(-3.8, 11, -3, 16.5, 2.4, T.vine);
+    K.rect(-20, -17, -14, -16.2, 2.4, T.vine); K.rect(-4, -8, -3.2, -3.5, 2.4, T.vine);
+    K.rect(-26, 22, -20, 22.8, 2.0, T.vine);
+    // Árboles
+    for (const p of [[-25, -18], [-19.5, -20], [-13, -18], [-6.5, -17.5], [-22, -7.5], [-17, -9], [-4.5, -12.5], [-25.5, 7], [-18, 6.5], [-10, 6], [-3.5, 7.5],
+      [-26, 25], [-8.5, 15], [-6, 19.5], [-12.5, 24.5], [-2.5, 22], [-21, 25.5], [-5, 3.5]]) K.tree(p[0], p[1], rnd(3.0, 3.6), T);
+    // Luces
+    K.lights(0xcfeedd, 0x2f4a30, 1.0, 0xfff3d0, 0.9, [18, 42, 12]);
+    K.point(0x22d3ee, 0.9, 20, 16.8, 3.6, 0); K.point(0xff4040, 0.7, 11, 24.5, 3.5, 0);
+    K.point(0x33e0d0, 0.8, 15, -17, 3.4, 15); K.point(0x3dff7a, 0.6, 12, 24.8, 3, 17);
+  }
+};
+/* ====================================================== MAPA: CIUDAD DESÉRTICA */
+function desertT() {
+  if (MATCACHE.desert) return MATCACHE.desert;
+  const T = {};
+  T.sand = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#d6b46c');
+    for (let y = 2; y < s; y += 5) { R(g, 0, y, s, 1, '#c9a35a'); for (let x = 0; x < s; x += 9) R(g, (x + y) % s, y - 1, 4, 1, '#e8cc8a'); }
+    speckle(g, s, 36, ['#b8934c', '#efd89a']);
+  }, 32, 4);
+  T.road = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#a58c62'); speckle(g, s, 90, ['#8d764f', '#b99f72', '#7d6844']);
+    R(g, 3, 0, 2, s, '#94794f'); R(g, 14, 0, 2, s, '#94794f');
+  }, 32, 4);
+  T.cobble = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#8f866f');
+    for (let y = 0; y < s; y += 8) for (let x = ((y / 8) % 2) * 4; x < s + 4; x += 8) { R(g, x, y, 7, 7, rr(['#a39a82', '#988f78', '#aaa188'])); }
+    speckle(g, s, 20, ['#6f6753']);
+  }, 32, 4);
+  T.adobe = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#c79a63');
+    for (let y = 0; y < s; y += 8) { R(g, 0, y, s, 1, '#a97d49'); for (let x = ((y / 8) % 2) * 8; x < s; x += 16) R(g, x, y, 1, 8, '#a97d49'); }
+    speckle(g, s, 30, ['#d8ac74', '#b88a55']);
+    R(g, 0, 28, s, 4, '#dfc287'); for (let x = 0; x < s; x += 3) R(g, x, 26 + ((Math.random() * 3) | 0), 2, 2, '#dfc287');
+  }, 32, 2);
+  T.plaster = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#e3d2b0'); speckle(g, s, 36, ['#d6c39c', '#efe2c4']);
+    R(g, 6, 4, 1, 9, '#bfab82'); R(g, 7, 12, 3, 1, '#bfab82'); R(g, 20, 14, 1, 8, '#bfab82');
+    R(g, 0, 29, s, 3, '#d9bf86');
+  }, 32, 2);
+  T.roof = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#a85a38');
+    for (let y = 0; y < s; y += 4) { R(g, 0, y, s, 1, '#7d3f25'); for (let x = (y / 4) % 2 * 4; x < s; x += 8) R(g, x, y, 1, 4, '#7d3f25'); }
+    speckle(g, s, 18, ['#c26b45', '#8e4a2d']);
+  }, 16, 2);
+  T.plank = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#8a6038');
+    for (let x = 0; x < s; x += 4) { R(g, x, 0, 1, s, '#5e3f22'); R(g, x + 2, ((x * 5) % 12), 1, 1, '#3e2916'); }
+    speckle(g, s, 12, ['#a47a4a']);
+  }, 16, 2);
+  T.sandbag = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#9d8a5c');
+    for (let y = 0; y < s; y += 4) for (let x = (y / 4) % 2 * 4; x < s; x += 8) { R(g, x, y, 7, 3, rr(['#c2ad78', '#b8a36e', '#cdb985'])); R(g, x, y + 3, 7, 1, '#7d6b44'); }
+  }, 16, 2);
+  T.barrel = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#a33b2b'); R(g, 0, 2, s, 2, '#5e2218'); R(g, 0, 11, s, 2, '#5e2218'); R(g, 3, 0, 2, s, '#c25a42'); speckle(g, s, 14, ['#7d2a1d']);
+  }, 16, 2);
+  T.awning = pmat((g, s) => {
+    for (let x = 0; x < s; x += 4) R(g, x, 0, 4, s, (x / 4) % 2 ? '#f0e6cc' : '#c0392b');
+  }, 16, 2);
+  T.cactus = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#4b8a3c'); for (let x = 1; x < s; x += 4) R(g, x, 0, 1, s, '#366a2c');
+    for (let y = 2; y < s; y += 4) R(g, (y * 3) % s, y, 1, 1, '#e8f0b0');
+  }, 16, 2);
+  T.stone = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#9a8e7a');
+    for (let y = 0; y < s; y += 8) { R(g, 0, y, s, 1, '#6e6454'); for (let x = ((y / 8) % 2) * 8; x < s; x += 16) R(g, x, y, 1, 8, '#6e6454'); }
+    speckle(g, s, 20, ['#b3a88f', '#80765f']);
+  }, 32, 2);
+  T.rust = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#7a5a48'); for (let i = 0; i < 12; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 3, 2, rr(['#8d6a52', '#5e4334', '#9c5a30']));
+    R(g, 0, 7, s, 1, '#4b3428');
+  }, 16, 2);
+  T.dune = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#e0c27c'); for (let y = 3; y < s; y += 6) R(g, 0, y, s, 1, '#cfae66'); speckle(g, s, 20, ['#f3dc9d']);
+  }, 16, 2);
+  MATCACHE.desert = T; return T;
+}
+
+MAPS.desert = {
+  name: 'CIUDAD DESÉRTICA',
+  env: { sky: [0x3f86d0, 0xf2dcb0], clouds: true, fog: [0xe6c98f, 40, 112] },
+  homes: [[-20, -9, 0], [20, -9, 0], [-20, 9, 0], [8, 10, 0], [0, -14, 0], [0, 15, 0], [-17, -19, 0], [16, -19, 0], [-19, 19, 0], [17, 19, 0], [-7, 0, 0], [8, -2, 0]],
+  build(K) {
+    const T = desertT();
+    K.ground(0x7a5a30); K.floor(T.sand);
+    K.decal(-27, -3.8, 27, 3.8, T.road); K.decal(-3.8, -27, 3.8, 27, T.road);
+    K.decal(-9, -9, 9, 9, T.cobble);
+    K.border(T.adobe, 4.8);
+    for (let x = -26; x <= 26; x += 4) { K.panel(x, 5.15, -27.2, 1.6, 0.7, 1.4, T.adobe); K.panel(x, 5.15, 27.2, 1.6, 0.7, 1.4, T.adobe); K.panel(-27.2, 5.15, x, 1.4, 0.7, 1.6, T.adobe); K.panel(27.2, 5.15, x, 1.4, 0.7, 1.6, T.adobe); }
+
+    // ---- Edificios rurales huecos (puertas y huecos de muro derruido), llenos de arena
+    const lin = T.plank;
+    K.hollow(-25, -25, -13, -14, 0.9, 4.2, T.adobe, { s: [[-20, -17.4]], e: [[-22, -19.4]] }, lin);
+    K.rect(-24.1, -24.1, -20.5, -20.5, 0.5, T.dune); K.rect(-24.1, -24.1, -22.2, -22.2, 1.0, T.dune);
+    K.rect(-17, -23.5, -15.2, -21.8, 1.4, M.crate); K.rect(-20.5, -18.4, -18.2, -17.0, 1.0, T.plank);
+    K.rect(-16, -16.8, -14.2, -15.4, 0.5, T.dune);
+    K.hollow(8, -25, 24, -15, 0.9, 4.2, T.plaster, { w: [[-22, -19]], s: [[14, 17]], e: [[-21, -18.5]] }, lin);
+    K.wallZ(-24, -17, 16, 0.7, 4.2, T.plaster, [[-22, -20.2]]);
+    K.rect(9, -24, 12.5, -21, 0.5, T.dune); K.rect(9, -24, 11, -22, 1.0, T.dune);
+    K.rect(18, -24, 19, -23, 1.1, T.barrel); K.rect(19.4, -24, 20.4, -23, 1.1, T.barrel); K.rect(20.5, -19.5, 23, -18.2, 1.0, T.plank);
+    K.rect(13, -17, 15, -15.9, 0.5, T.dune);
+    K.hollow(-25, 13, -13, 25, 0.9, 4.2, T.plaster, { n: [[-21, -18]], e: [[17, 20]] }, lin);
+    K.rect(-24, 15, -20, 19, 0.5, T.dune); K.rect(-23.2, 15.8, -21, 18, 1.0, T.dune);
+    K.rect(-17, 22, -15, 23.9, 1.5, M.crate); K.rect(-24, 22.5, -22.5, 23.9, 1.1, T.barrel);
+    K.hollow(11, 13, 23, 24, 0.9, 4.2, T.adobe, { w: [[16, 19]], n: [[16, 19.5]] }, lin);
+    K.rect(12.2, 14.2, 16, 17.5, 0.5, T.dune); K.rect(12.2, 14.2, 14, 16, 1.0, T.dune);
+    K.rect(19, 21, 22.5, 22.6, 1.0, T.plank); K.rect(21.2, 14.5, 22.2, 15.5, 1.1, T.barrel);
+
+    // ---- Torres de azotea (bloques macizos con escalera exterior y parapeto)
+    K.rect(-10, -24, -5, -17, 3.4, T.adobe);
+    K.stairs('z', -17, 1, -7.5, 3, 3.4, T.stone);
+    K.rect(-10, -24, -5, -23.5, 1.0, T.plaster, 3.4); K.rect(-10, -23.5, -9.5, -19, 1.0, T.plaster, 3.4); K.rect(-5.5, -22, -5, -17.3, 0.9, T.plaster, 3.4);
+    K.rect(-10, 14, -5, 22, 3.4, T.plaster);
+    K.stairs('z', 14, -1, -7.5, 3, 3.4, T.stone);
+    K.rect(-10, 21.4, -5, 22, 1.0, T.adobe, 3.4); K.rect(-5.6, 16, -5, 21.4, 1.0, T.adobe, 3.4); K.rect(-10, 14.6, -8.5, 16, 0.9, T.adobe, 3.4);
+    K.rect(4, 17, 9, 24, 3.0, T.adobe);
+    K.stairs('z', 17, -1, 6.5, 3, 3.0, T.stone);
+    K.rect(4, 23.4, 9, 24, 1.0, T.plaster, 3.0); K.rect(8.4, 18, 9, 23.4, 1.0, T.plaster, 3.0);
+    // Torre del reloj: plataforma alta con pilares
+    K.rect(-24, -11, -19, -6, 2.4, T.stone);
+    K.stairs('x', -19, 1, -8.5, 3, 2.4, T.stone);
+    K.rect(-24, -11, -23.4, -6, 0.9, T.stone, 2.4); K.rect(-24, -6.6, -19, -6, 0.9, T.stone, 2.4);
+
+    // ---- Plaza central
+    K.rect(-4, -4, 4, 4, 0.5, T.stone); K.rect(-2, -2, 2, 2, 1.0, T.stone);
+    for (const p of [[-3.4, -3.4], [3.4, -3.4], [-3.4, 3.4], [3.4, 3.4]]) K.rect(p[0] - 0.5, p[1] - 0.5, p[0] + 0.5, p[1] + 0.5, 3.6, T.adobe);
+    K.panel(0, 3.8, -3.4, 7.8, 0.3, 1.0, T.plank); K.panel(0, 3.8, 3.4, 7.8, 0.3, 1.0, T.plank);
+    // Puestos de mercado con toldo
+    const stall = (x, z, w, d) => {
+      K.rect(x - w / 2, z - d / 2, x + w / 2, z + d / 2, 1.0, T.plank);
+      for (const sx of [-1, 1]) K.rect(x + sx * (w / 2 - 0.2) - 0.15, z - d / 2 - 0.1, x + sx * (w / 2 - 0.2) + 0.15, z - d / 2 + 0.2, 2.6, T.plank);
+      K.panel(x, 2.7, z - d / 2 + 0.2, w + 0.4, 0.15, d + 0.8, T.awning);
+    };
+    stall(-8.5, -7.4, 3.6, 1.1); stall(8.5, -7.4, 3.6, 1.1); stall(-8.5, 7.4, 3.6, 1.1); stall(8.5, 7.4, 3.6, 1.1);
+    // Barricadas de sacos, camiones abandonados, pozo y cactus
+    for (const b of [[-14, -2.9, 3, 0.9], [14, 2.9, 3, 0.9], [-2.9, -14, 0.9, 3], [2.9, 14, 0.9, 3], [-14, 2.9, 2.4, 0.9], [14, -2.9, 2.4, 0.9]])
+      K.rect(b[0] - b[2] / 2, b[1] - b[3] / 2, b[0] + b[2] / 2, b[1] + b[3] / 2, 1.1, T.sandbag);
+    K.rect(12, -9, 16.2, -6.6, 1.9, T.rust); K.rect(16.2, -8.8, 18.4, -6.8, 2.5, T.rust); K.glow(18.45, 2.0, -7.8, 0.05, 0.8, 1.6, 0x66bbdd);
+    K.rect(-17.5, 7, -15.1, 11.2, 1.9, T.rust); K.rect(-17.3, 11.2, -15.3, 13.0, 2.5, T.rust);
+    K.rect(8.8, 6, 11.4, 8.6, 1.2, T.stone); K.rect(9, 6.2, 9.4, 6.6, 3.0, T.plank); K.rect(10.8, 6.2, 11.2, 6.6, 3.0, T.plank);
+    K.rect(-12.5, -12.5, -10.8, -10.8, 1.2, M.crate); K.rect(-10.8, -12.5, -9.6, -11.3, 1.0, M.crate);
+    K.rect(11, 9.5, 12.6, 11.1, 1.4, M.crate);
+    for (const p of [[-26, 6], [-14, -7], [26, 6], [-6, -27], [22, 12], [-20, -26], [6, -10], [-12, 10]]) {
+      K.solid(p[0], p[1], 0.7, 0.7, 1.9, T.cactus); K.panel(p[0] + 0.55, 1.2, p[1], 0.5, 0.35, 0.35, T.cactus); K.panel(p[0] + 0.7, 1.55, p[1], 0.35, 0.8, 0.35, T.cactus);
+    }
+    // Dunas acumuladas contra los muros
+    K.rect(-26.9, 8, -24, 13, 0.5, T.dune); K.rect(-26.9, 9, -25, 12, 1.0, T.dune);
+    K.rect(24, -13, 26.9, -7, 0.5, T.dune); K.rect(25.5, -12, 26.9, -8, 1.0, T.dune);
+    K.rect(-6, 24.5, 2, 26.9, 0.5, T.dune); K.rect(-3, 25.5, 1, 26.9, 1.0, T.dune);
+    K.rect(24, 4, 26.9, 8, 0.5, T.dune);
+    K.lights(0xfff2d8, 0xb08850, 0.95, 0xfff0c0, 1.15, [22, 40, 10]);
+  }
+};
+
+/* ===================================================== MAPA: MANSIÓN MODERNA */
+function mansionT() {
+  if (MATCACHE.mansion) return MATCACHE.mansion;
+  const T = {};
+  T.stucco = pmat((g, s) => { R(g, 0, 0, s, s, '#eeeeea'); speckle(g, s, 30, ['#e2e2dc', '#f7f7f3']); R(g, 0, 30, s, 2, '#d4d4cc'); }, 32, 4);
+  T.concrete = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#b9bcc0'); for (let y = 0; y < s; y += 8) R(g, 0, y, s, 1, '#a3a7ad');
+    for (let y = 4; y < s; y += 8) for (let x = 4; x < s; x += 16) R(g, x, y, 1, 1, '#8c9096');
+    speckle(g, s, 40, ['#c8cbcf', '#adb0b5']);
+  }, 32, 4);
+  T.marble = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#eceef0'); R(g, 0, 0, s, 1, '#c9ced6'); R(g, 0, 0, 1, s, '#c9ced6'); R(g, 16, 0, 1, s, '#d7dbe1'); R(g, 0, 16, s, 1, '#d7dbe1');
+    for (let i = 0; i < 6; i++) { let x = (Math.random() * s) | 0, y = (Math.random() * s) | 0; for (let k = 0; k < 8; k++) { R(g, x, y, 1, 1, '#b6bcc6'); x += 1; y += (Math.random() < 0.5 ? 1 : 0); } }
+  }, 32, 4);
+  T.parquet = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#a8754a');
+    for (let y = 0; y < s; y += 4) { for (let x = (y / 4) % 2 * 4; x < s; x += 8) { R(g, x, y, 8, 1, '#7d5232'); R(g, x, y + 1, 7, 3, rr(['#a8754a', '#b5835a', '#9a6a42'])); } }
+  }, 16, 2);
+  T.fabric = pmat((g, s) => { R(g, 0, 0, s, s, '#46505e'); for (let y = 0; y < s; y += 2) R(g, 0, y, s, 1, '#3d4653'); R(g, 0, 0, s, 2, '#5e6a7b'); speckle(g, s, 14, ['#566172']); }, 16, 2);
+  T.dark = pmat((g, s) => { R(g, 0, 0, s, s, '#2a2d33'); R(g, 0, 7, s, 1, '#3d424a'); R(g, 0, 0, s, 1, '#4a505a'); speckle(g, s, 10, ['#1e2024']); }, 16, 2);
+  T.granite = pmat((g, s) => { R(g, 0, 0, s, s, '#23262b'); speckle(g, s, 40, ['#3a3f47', '#575d68', '#14161a']); R(g, 0, 0, s, 1, '#6b7280'); }, 16, 2);
+  T.metal = pmat((g, s) => { R(g, 0, 0, s, s, '#a9b0b8'); for (let x = 0; x < s; x += 2) R(g, x, 0, 1, s, '#c4cad1'); R(g, 0, 0, s, 1, '#6b727a'); }, 16, 2);
+  T.lawn = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#58a548'); for (let y = 0; y < s; y += 8) R(g, 0, y, s, 4, '#63b553');
+    speckle(g, s, 40, ['#4a9340', '#6cc05a']);
+  }, 32, 4);
+  T.hedge = pmat((g, s) => { R(g, 0, 0, s, s, '#2d6b35'); for (let i = 0; i < 24; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 2, 2, rr(['#3a8742', '#245a2c', '#43984c'])); }, 16, 2);
+  T.deck = pmat((g, s) => { R(g, 0, 0, s, s, '#8d6a47'); for (let x = 0; x < s; x += 5) { R(g, x, 0, 1, s, '#5e4630'); R(g, x + 2, (x * 3) % s, 1, 3, '#a47e56'); } }, 32, 4);
+  T.water = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#1f9fcf');
+    for (let y = 1; y < s; y += 4) for (let x = (y * 3) % 8; x < s; x += 8) R(g, x, y, 4, 1, '#6fd2ee');
+  }, 16, 2, { emissive: 0x0a4457 });
+  T.poolTile = pmat((g, s) => { R(g, 0, 0, s, s, '#9ad8e8'); R(g, 0, 0, s, 1, '#6aa9b9'); R(g, 0, 0, 1, s, '#6aa9b9'); }, 16, 2);
+  T.travertine = pmat((g, s) => { R(g, 0, 0, s, s, '#d8cdb8'); for (let y = 0; y < s; y += 8) R(g, 0, y, s, 1, '#bfb39b'); for (let y = 0; y < s; y += 16) R(g, 16, y, 1, 8, '#bfb39b'); speckle(g, s, 30, ['#c9bda4', '#e6dcc9']); }, 32, 4);
+  T.carRed = pmat((g, s) => { R(g, 0, 0, s, s, '#b3262d'); R(g, 0, 11, s, 5, '#7d1a20'); R(g, 0, 0, s, 2, '#d9484f'); R(g, 6, 5, 4, 1, '#f2f2f2'); }, 16, 2);
+  T.carBlue = pmat((g, s) => { R(g, 0, 0, s, s, '#2a4fb5'); R(g, 0, 11, s, 5, '#1b3580'); R(g, 0, 0, s, 2, '#5278d9'); }, 16, 2);
+  T.carGlass = pmat((g, s) => { R(g, 0, 0, s, s, '#243846'); R(g, 0, 0, s, 3, '#4a6b80'); R(g, 3, 6, 10, 1, '#4a6b80'); }, 16, 2);
+  T.glass = new THREE.MeshLambertMaterial({ color: 0x7fc4d8, transparent: true, opacity: 0.45 }); T.glass.userData.unit = 2;
+  T.leaf = pmat((g, s) => { R(g, 0, 0, s, s, '#3b8f4a'); for (let i = 0; i < 10; i++) R(g, (Math.random() * s) | 0, (Math.random() * s) | 0, 3, 3, rr(['#4aa85a', '#2d7a3c'])); }, 16, 2);
+  T.bark = pmat((g, s) => { R(g, 0, 0, s, s, '#d8d2c4'); for (let x = 0; x < s; x += 4) R(g, x, 0, 1, s, '#a8a190'); }, 16, 2);
+  MATCACHE.mansion = T; return T;
+}
+
+MAPS.mansion = {
+  name: 'MANSIÓN MODERNA',
+  env: { sky: [0x4f9bea, 0xd2e9ff], clouds: true, fog: [0xd2e6f4, 46, 120] },
+  homes: [[-20, -5, 0], [-17, -20, 3.2], [0, -8, 0], [16, -19, 0], [16, -4, 0], [-3, 5, 0], [-18, 5, 0], [18, 5, 0], [-21, 16, 0], [21, 16, 0], [0, 25, 0], [-12, 14, 0]],
+  build(K) {
+    const T = mansionT();
+    K.ground(0x3d6b3a); K.floor(T.lawn);
+    // Suelos: mármol en el vestíbulo, parquet en las alas, terraza de madera y entrada de coche
+    K.decal(-24, -25, 24, 2, T.marble); K.decal(-23, -24, -9, 2, T.parquet); K.decal(9.4, -24, 23, -12.5, T.marble);
+    K.decal(-20, 2, 20, 8, T.deck); K.decal(-9, 9, 9, 20, T.poolTile); K.decal(14, 2, 27, 11, T.concrete); K.decal(-3, 20, 3, 27, T.travertine);
+    K.border(T.concrete, 6);
+    // Fachada exterior
+    K.hollow(-24, -25, 24, 2, 0.9, 4.8, T.stucco, { s: [[-3, 3], [-17, -12], [12, 17]], w: [[-12, -8]], e: [[-12, -8]] }, T.dark);
+    K.rect(-24.05, -25.05, 24.05, -24, 0.4, T.dark, 4.8);
+    for (const x of [-21, -8, 7.5, 21]) K.panel(x, 2.4, 2.04, 4.2, 2.4, 0.08, T.glass);
+    for (const x of [-18, -4, 4, 18]) K.panel(x, 2.4, -25.04, 4.2, 2.4, 0.08, T.glass);
+    K.panel(0, 4.9, 2.1, 7, 0.25, 1.2, T.dark);       // marquesina de entrada
+    // Muros interiores
+    K.wallZ(-24.1, 1.1, -9, 0.7, 4.2, T.concrete, [[-10.5, -6.5], [-3, 1]], T.dark);
+    K.wallZ(-24.1, 1.1, 9, 0.7, 4.2, T.concrete, [[-21, -17], [-10.5, -6.5], [-3, 1]], T.dark);
+    K.wallX(9.35, 23.1, -12, 0.7, 4.2, T.concrete, [[15, 19]], T.dark);
+    // Planta alta oeste: suite elevada con escalera y barandillas
+    K.rect(-23.1, -24.1, -9.35, -12.5, 3.2, T.parquet);
+    K.stairs('z', -12.5, 1, -16.5, 4, 3.2, T.parquet);
+    K.rect(-23.1, -12.9, -19.0, -12.5, 1.0, T.dark, 3.2); K.rect(-14.0, -12.9, -9.35, -12.5, 1.0, T.dark, 3.2);
+    K.rect(-22.5, -23.5, -18.5, -20.5, 0.9, T.fabric, 3.2); K.rect(-23.1, -19, -21.9, -15.5, 2.2, T.dark, 3.2); K.rect(-14, -23.5, -10.5, -22.2, 1.0, T.granite, 3.2);
+    // Altillo central con escalera de mármol
+    K.rect(-8, -24.1, 8, -19, 3.2, T.marble);
+    K.stairs('z', -19, 1, 0, 4, 3.2, T.marble);
+    K.rect(-8, -19.4, -2.9, -19, 1.0, T.dark, 3.2); K.rect(2.9, -19.4, 8, -19, 1.0, T.dark, 3.2);
+    K.rect(-7, -23.6, -4.2, -22, 1.0, T.fabric, 3.2); K.rect(4.2, -23.6, 7, -22.4, 1.1, T.granite, 3.2);
+    // Salón (oeste): sofás, mesa baja y chimenea
+    K.rect(-22.5, -10, -17.5, -8.9, 0.9, T.fabric); K.rect(-22.5, -8.9, -21.4, -4.5, 0.9, T.fabric); K.rect(-19.5, -7.2, -17, -5.6, 0.45, T.dark);
+    K.rect(-16, 0, -12, 1.1, 1.8, T.travertine); K.rect(-12.8, -11.2, -10.2, -9.7, 1.1, T.hedge);
+    // Cocina y comedor (este)
+    K.rect(13, -20, 19.5, -18.4, 1.1, T.granite); K.rect(9.35, -24.1, 23.1, -23.1, 1.0, T.granite); K.rect(21.8, -23.9, 23.0, -22.5, 2.3, T.metal);
+    K.rect(12.5, -16.6, 18, -14.8, 0.95, T.dark); K.rect(21, -17, 22, -16, 4.2, T.concrete);
+    // Sala de ocio (sureste interior)
+    K.rect(12, -8.5, 14, -6.5, 1.2, T.dark); K.rect(18, -4.5, 22.5, -3.1, 1.0, T.fabric); K.rect(13.5, -3.5, 17, -1, 0.95, T.granite); K.rect(4, -11, 8, -8.4, 1.1, T.dark);
+    // Jardín: setos, muro de diseño, piscina elevada y árboles
+    K.rect(-14, 7.5, -9, 8.5, 1.8, T.hedge); K.rect(9, 7.5, 14, 8.5, 1.8, T.hedge);
+    K.rect(-7, 11, 7, 19, 0.35, T.water);
+    K.rect(-6, 22, 6, 23.2, 2.4, T.concrete); K.rect(-12.5, 21, -11.3, 26.5, 2.4, T.concrete);
+    K.rect(-4, 5.5, -2, 6.7, 0.45, T.fabric); K.rect(2, 5.5, 4, 6.7, 0.45, T.fabric);
+    for (const p of [[-12, 14.5], [12, 14.5], [-9, 25], [9, 25], [0, 25.8]]) K.tree(p[0], p[1], 3.2, { bark: T.bark, leaf: T.leaf });
+    K.tree(-25, 5, 3.0, { bark: T.bark, leaf: T.leaf });
+    // Casa de invitados (suroeste) y garaje con coches (sureste)
+    K.hollow(-25, 11, -16, 22, 0.9, 3.8, T.stucco, { e: [[14, 18]] }, T.dark);
+    K.rect(-24, 12, -21, 14.5, 0.9, T.fabric); K.rect(-23.8, 19.5, -21.5, 21, 1.0, T.granite); K.rect(-19.5, 12, -17, 12.8, 2.0, T.dark);
+    K.hollow(15, 11, 26, 22, 0.9, 3.8, T.concrete, { w: [[14, 19]], n: [[19, 24.5]] }, T.dark);
+    K.rect(17.2, 14.2, 19.4, 19.6, 1.4, T.carRed); K.rect(17.4, 15.2, 19.2, 18.4, 0.5, T.carGlass, 1.4);
+    K.rect(22, 14.2, 24.2, 19.6, 1.4, T.carBlue); K.rect(22.2, 15.2, 24, 18.4, 0.5, T.carGlass, 1.4);
+    K.rect(16, 20.4, 18, 21.6, 1.1, T.granite);
+    K.lights(0xe8f4ff, 0x7a8a70, 0.95, 0xfff4e0, 1.0, [20, 44, 14]);
+    K.point(0xffd9a0, 0.8, 16, 0, 3.6, -8); K.point(0xffd9a0, 0.7, 14, -16, 3.5, -4); K.point(0xffd9a0, 0.7, 14, 16, 3.5, -16); K.point(0x66e0ff, 0.7, 14, 0, 2, 15);
+  }
+};
+
+/* ================================================== MAPA: CENTRO COMERCIAL */
+function mallT() {
+  if (MATCACHE.mall) return MATCACHE.mall;
+  const T = {};
+  T.tile = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#e6e3da'); R(g, 0, 0, s, 1, '#c9c4b6'); R(g, 0, 0, 1, s, '#c9c4b6'); R(g, 16, 0, 1, s, '#d6d1c3'); R(g, 0, 16, s, 1, '#d6d1c3');
+    R(g, 6, 6, 4, 4, '#cfd8e4'); R(g, 22, 22, 4, 4, '#e4cfd8'); speckle(g, s, 20, ['#f0ede4', '#d8d4c8']);
+  }, 32, 4);
+  const carpet = (c1, c2) => pmat((g, s) => { R(g, 0, 0, s, s, c1); for (let y = 0; y < s; y += 4) for (let x = (y / 4) % 2 * 4; x < s; x += 8) R(g, x, y, 4, 4, c2); }, 16, 4);
+  T.cpPink = carpet('#8a3a62', '#7a3055'); T.cpCyan = carpet('#2c7d8c', '#276f7d'); T.cpYel = carpet('#a8862c', '#977826');
+  T.cpGreen = carpet('#3d7d4a', '#357042'); T.cpOrange = carpet('#a4582a', '#934e25'); T.cpPurple = carpet('#5a3f94', '#4f3784');
+  const wallc = (c, d, l) => pmat((g, s) => { R(g, 0, 0, s, s, c); R(g, 0, 0, s, 2, d); R(g, 0, s - 4, s, 4, d); R(g, 0, 14, s, 1, l); speckle(g, s, 16, [l, d]); }, 32, 4);
+  T.wPink = wallc('#d85a8f', '#a63c68', '#f08ab4'); T.wCyan = wallc('#3fb7c9', '#2a8594', '#7ad8e6'); T.wYel = wallc('#e2b73b', '#a88525', '#f5d878');
+  T.wGreen = wallc('#58b36b', '#3b8049', '#8bd69b'); T.wOrange = wallc('#e07a3b', '#a8552a', '#f2a574'); T.wPurple = wallc('#7a56c4', '#563a91', '#a58ae0');
+  T.wall = pmat((g, s) => { R(g, 0, 0, s, s, '#e8e8ef'); R(g, 0, 0, s, 2, '#b9bac6'); R(g, 0, 26, s, 6, '#8d93b0'); R(g, 0, 24, s, 1, '#4cc6e0'); speckle(g, s, 20, ['#dcdce6']); }, 32, 4);
+  T.trim = pmat((g, s) => { R(g, 0, 0, s, s, '#2f3446'); R(g, 0, 7, s, 2, '#4cc6e0'); }, 16, 2);
+  T.gallery = pmat((g, s) => { R(g, 0, 0, s, s, '#d9dbe6'); R(g, 0, 20, s, 12, '#35405e'); R(g, 0, 18, s, 2, '#ffd23f'); for (let x = 0; x < s; x += 8) R(g, x, 0, 1, 18, '#b4b7c8'); }, 32, 4);
+  T.metal = pmat((g, s) => { R(g, 0, 0, s, s, '#8d96a2'); for (let x = 0; x < s; x += 4) { R(g, x, 0, 2, s, '#aab3bf'); R(g, x + 2, 0, 1, s, '#5d6672'); } R(g, 0, 0, s, 1, '#ffd23f'); }, 16, 2);
+  T.counter = pmat((g, s) => { R(g, 0, 0, s, s, '#b78a55'); R(g, 0, 0, s, 3, '#e0c8a0'); R(g, 0, 6, s, 1, '#8c6838'); for (let x = 2; x < s; x += 5) R(g, x, 8, 1, 7, '#8c6838'); }, 16, 2);
+  T.shelf = pmat((g, s) => {
+    R(g, 0, 0, s, s, '#35405e');
+    for (let y = 1; y < s; y += 5) { R(g, 0, y + 3, s, 1, '#1f2638'); for (let x = 1; x < s - 2; x += 3) R(g, x, y, 2, 3, rr(['#e05a5a', '#e0c24a', '#5ac2e0', '#7ae05a', '#d97af0'])); }
+  }, 16, 2);
+  T.cloth = pmat((g, s) => { R(g, 0, 0, s, s, '#5b5f72'); for (let x = 0; x < s; x += 3) R(g, x, 2, 2, 12, rr(['#e05a5a', '#5ac2e0', '#e0c24a', '#f2f2f2', '#9a6ae0'])); R(g, 0, 0, s, 2, '#cfd3e0'); }, 16, 2);
+  T.table = pmat((g, s) => { R(g, 0, 0, s, s, '#d8dbe4'); R(g, 0, 0, s, 3, '#f4f5f9'); R(g, 0, 12, s, 4, '#9aa0b4'); }, 16, 2);
+  T.planter = pmat((g, s) => { R(g, 0, 0, s, s, '#6b4a32'); R(g, 0, 0, s, 5, '#3f9a4c'); for (let i = 0; i < 8; i++) R(g, (Math.random() * s) | 0, (Math.random() * 5) | 0, 2, 2, rr(['#56b866', '#2f7d3b', '#e05a8a'])); }, 16, 2);
+  T.fountain = pmat((g, s) => { R(g, 0, 0, s, s, '#cfd6e0'); R(g, 0, 0, s, 2, '#7ad8f0'); R(g, 0, 2, s, 2, '#3fa6d0'); for (let y = 6; y < s; y += 4) R(g, 0, y, s, 1, '#aab4c2'); }, 16, 2, { emissive: 0x08202c });
+  T.pillar = pmat((g, s) => { R(g, 0, 0, s, s, '#cfd2dc'); R(g, 0, 4, s, 2, '#ff5aa0'); R(g, 0, 10, s, 2, '#33d0e8'); R(g, 0, 0, 1, s, '#a0a4b4'); R(g, s - 1, 0, 1, s, '#a0a4b4'); }, 16, 2);
+  T.rail = pmat((g, s) => { R(g, 0, 0, s, s, '#27304a'); R(g, 0, 0, s, 3, '#4cc6e0'); R(g, 0, 8, s, 1, '#3b4668'); }, 16, 2);
+  T.ceil = new THREE.MeshBasicMaterial({ map: makeTex((g, s) => { R(g, 0, 0, s, s, '#c4c8d4'); R(g, 0, 0, s, 1, '#9da2b4'); R(g, 0, 0, 1, s, '#9da2b4'); R(g, 5, 5, 6, 6, '#fff7c8'); }, 16, true) });
+  T.ceil.map.repeat.set(26, 26);
+  MATCACHE.mall = T; return T;
+}
+
+MAPS.mall = {
+  name: 'CENTRO COMERCIAL',
+  env: { fog: [0x262839, 55, 130] },
+  homes: [[-22, -22, 0], [22, -22, 0], [-22, 22, 0], [22, 22, 0], [-24, -8, 3.4], [-24, 8, 3.4], [24, -8, 3.4], [24, 8, 3.4], [-8, -12, 0], [8, -12, 0], [-8, 12, 0], [8, 12, 0]],
+  build(K) {
+    const T = mallT();
+    K.ground(0x15161f); K.floor(T.tile);
+    // Techo (solo visible desde dentro) con tiras de luz
+    const ceil = new THREE.Mesh(new THREE.PlaneGeometry(58, 58), T.ceil); ceil.rotation.x = Math.PI / 2; ceil.position.y = 7; mapRoot.add(ceil);
+    for (const x of [-18, -6, 6, 18]) K.glow(x, 6.9, 0, 1.4, 0.1, 40, 0xfff2c0);
+    K.border(T.wall, 7);
+    const carpets = [T.cpPink, T.cpCyan, T.cpYel, T.cpGreen, T.cpOrange, T.cpPurple];
+    const walls = [T.wPink, T.wCyan, T.wYel, T.wGreen, T.wOrange, T.wPurple];
+    const neon = [0xff5aa0, 0x33d0e8, 0xffd23f, 0x5aff8a, 0xff8a3a, 0xb08aff];
+    // Dos filas de tiendas (norte y sur) con escaparates abiertos y mobiliario distinto
+    for (let i = 0; i < 6; i++) {
+      const x0 = -27 + i * 9, x1 = x0 + 9, cx = x0 + 4.5;
+      K.decal(x0 + 0.4, -26.8, x1 - 0.4, -19.4, carpets[i]); K.decal(x0 + 0.4, 19.4, x1 - 0.4, 26.8, carpets[(i + 3) % 6]);
+      K.wallX(x0, x1, -19, 0.8, 4.6, walls[i], [[cx - 2.5, cx + 2.5]], T.trim);
+      K.wallX(x0, x1, 19, 0.8, 4.6, walls[(i + 3) % 6], [[cx - 2.5, cx + 2.5]], T.trim);
+      K.glow(cx, 3.95, -19.45, 5.4, 0.22, 0.1, neon[i]); K.glow(cx, 3.95, 19.45, 5.4, 0.22, 0.1, neon[(i + 3) % 6]);
+      if (i > 0) { K.wallZ(-27, -19.4, x0, 0.8, 4.6, T.wall, i % 2 ? [[-25.5, -23.5]] : []); K.wallZ(19.4, 27, x0, 0.8, 4.6, T.wall, i % 2 ? [] : [[23.5, 25.5]]); }
+      // Interiores (norte)
+      if (i === 0) { K.rect(cx - 3, -26.4, cx + 3, -25.4, 1.1, T.counter); K.rect(cx - 4.3, -24.6, cx - 3.5, -21, 2.0, T.shelf); K.rect(cx + 3.5, -24.6, cx + 4.3, -21, 2.0, T.shelf); }
+      if (i === 1) { K.rect(cx - 1.2, -24.2, cx + 1.2, -22, 1.0, T.counter); K.rect(cx - 4, -26.8, cx + 4, -26, 2.2, T.shelf); }
+      if (i === 2) { for (const z of [-25.6, -23.6, -21.6]) K.rect(cx - 2.8, z - 0.25, cx + 2.8, z + 0.25, 1.6, T.cloth); }
+      if (i === 3) { K.rect(cx - 4.2, -26.8, cx - 1.8, -24.2, 2.6, T.wall); K.rect(cx + 1.8, -26.8, cx + 4.2, -24.2, 2.6, T.wall); K.rect(cx - 0.8, -23.4, cx + 0.8, -22.4, 1.0, T.table); }
+      if (i === 4) { K.rect(cx - 3.2, -24.2, cx - 0.6, -23, 1.0, T.table); K.rect(cx + 0.6, -24.2, cx + 3.2, -23, 1.0, T.table); K.glow(cx, 2.7, -26.7, 6, 2.2, 0.1, 0x3366ff); }
+      if (i === 5) { K.rect(cx - 3.5, -26.4, cx + 3.5, -25.4, 1.1, T.counter); K.rect(cx + 2.4, -25.4, cx + 3.5, -22.6, 1.1, T.counter); K.rect(cx - 3.2, -22.6, cx - 1.6, -21.4, 1.0, T.table); }
+      // Interiores (sur)
+      if (i === 0) { K.rect(cx - 3, 22, cx + 3, 23.2, 1.1, T.counter); K.rect(cx - 4.3, 22, cx - 3.5, 26.6, 2.0, T.shelf); }
+      if (i === 1) { for (const z of [21.6, 23.6, 25.6]) K.rect(cx - 2.8, z - 0.25, cx + 2.8, z + 0.25, 1.6, T.cloth); }
+      if (i === 2) { K.rect(cx - 1.4, 22, cx + 1.4, 24.4, 1.0, T.counter); K.rect(cx - 4, 26, cx + 4, 26.8, 2.2, T.shelf); }
+      if (i === 3) { K.rect(cx - 3.2, 21.4, cx - 0.6, 22.6, 1.0, T.table); K.rect(cx + 0.6, 23.4, cx + 3.2, 24.6, 1.0, T.table); K.rect(cx + 1.8, 25.5, cx + 4.2, 26.8, 2.6, T.wall); }
+      if (i === 4) { K.rect(cx - 3.5, 25.4, cx + 3.5, 26.4, 1.1, T.counter); K.rect(cx - 4.2, 21.5, cx - 3.4, 25.4, 2.0, T.shelf); K.rect(cx + 3.4, 21.5, cx + 4.2, 25.4, 2.0, T.shelf); }
+      if (i === 5) { K.rect(cx - 2.8, 23.6, cx + 2.8, 24.4, 1.6, T.cloth); K.rect(cx - 2.8, 21.6, cx + 2.8, 22.2, 1.6, T.cloth); }
+    }
+    // Galerías de la planta alta (este y oeste) con escaleras mecánicas y barandillas
+    K.rect(-27, -17, -20, 17, 3.4, T.gallery); K.rect(20, -17, 27, 17, 3.4, T.gallery);
+    K.stairs('x', -20, 1, -14.2, 4, 3.4, T.metal); K.stairs('x', -20, 1, 14.2, 4, 3.4, T.metal);
+    K.stairs('x', 20, -1, -14.2, 4, 3.4, T.metal); K.stairs('x', 20, -1, 14.2, 4, 3.4, T.metal);
+    K.rect(-20.5, -11.5, -20, 11.5, 1.0, T.rail, 3.4); K.rect(20, -11.5, 20.5, 11.5, 1.0, T.rail, 3.4);
+    K.rect(-26.9, -15.5, -26.3, -12.5, 1.0, T.rail, 3.4); K.rect(26.3, 12.5, 26.9, 15.5, 1.0, T.rail, 3.4);
+    for (const s of [-1, 1]) {
+      K.rect(s * 25.5 - 0.75, -8, s * 25.5 + 0.75, -4.5, 1.1, T.planter, 3.4); K.rect(s * 24 - 0.8, 4, s * 24 + 0.8, 7.5, 1.1, T.counter, 3.4);
+      K.rect(s * 23 - 0.5, -0.5, s * 23 + 0.5, 0.5, 2.0, T.pillar, 3.4);
+    }
+    // Atrio central: fuente, columnas de colores, jardineras, quioscos y zona de restauración
+    K.rect(-5, -5, 5, 5, 0.5, T.fountain); K.rect(-2.5, -2.5, 2.5, 2.5, 1.0, T.fountain); K.rect(-0.8, -0.8, 0.8, 0.8, 4.5, T.pillar);
+    K.glow(0, 4.7, 0, 2.2, 0.2, 2.2, 0x33e0ff);
+    for (const p of [[-9.5, -9.5], [9.5, -9.5], [-9.5, 9.5], [9.5, 9.5]]) K.rect(p[0] - 0.65, p[1] - 0.65, p[0] + 0.65, p[1] + 0.65, 5.8, T.pillar);
+    K.rect(-14.2, -3, -12.6, 3, 1.1, T.planter); K.rect(12.6, -3, 14.2, 3, 1.1, T.planter);
+    K.rect(-9, 12.6, -5, 14.6, 1.3, T.counter); K.rect(5, -14.6, 9, -12.6, 1.3, T.counter);
+    K.rect(-2, 14, 2, 16, 1.1, T.counter);
+    for (const p of [[-7, -16], [-2, -15], [3, -16.4], [8, -16]]) K.rect(p[0] - 0.9, p[1] - 0.9, p[0] + 0.9, p[1] + 0.9, 1.0, T.table);
+    K.rect(-4, -18.8, 4, -17.4, 0.5, T.gallery);
+    K.glow(0, 2.9, -18.9, 6.5, 0.4, 0.1, 0xffd23f);
+    // Puerta principal decorativa
+    K.panel(0, 2.0, 27.03, 6.5, 4, 0.1, T.trim); K.glow(0, 2.0, 26.96, 5.2, 3.4, 0.06, 0x7ad8f0);
+    K.lights(0xfff6ee, 0x9a9aaa, 1.15, 0xffffff, 0.45, [10, 40, 6]);
+    K.point(0x33e0ff, 0.9, 20, 0, 5, 0); K.point(0xff5aa0, 0.55, 14, -14, 4.5, -22); K.point(0xffd23f, 0.55, 14, 14, 4.5, -22); K.point(0x5aff8a, 0.5, 14, 0, 4.5, 22);
+  }
+};
+
 
 buildLevel('base');
 
@@ -930,18 +1487,96 @@ const PARTS = [
 ];
 const WP_RAW = [[-17, -18], [-17, -6], [-4, -8], [0, 6], [0, -2], [-12, 10], [12, -3], [-20, 16], [20, -14], [8, -22],
   [-8, -24], [0, 22], [24, 0], [-24, -8], [13, 11], [20, 11], [16, 17.5], [-4, 14], [6, 10], [-8, 4], [8, 4], [8, 16], [-14, 2]];
-const WP = WP_RAW.filter(w => !blockedAt(w[0], w[1], 0.6, 0));
+const WP = [];          // puntos de patrulla del mapa actual (se regeneran al cambiar de mapa)
 
 /* ------------------------------------------------ NAVEGACIÓN Y COBERTURAS */
 // Rejilla de navegación (celdas de 1 m) + A* con suavizado de ruta, y una lista precalculada
 // de puntos de cobertura (puntos libres pegados a muros, cajas, contenedores y columnas).
-const NAV = { cs: 1.0, n: 54, o: -27, walk: null };
-function rebuildNavigation() {
-  NAV.walk = new Uint8Array(NAV.n * NAV.n);
-  for (let iz=0;iz<NAV.n;iz++) for(let ix=0;ix<NAV.n;ix++) {
-    const x=NAV.o+(ix+.5)*NAV.cs,z=NAV.o+(iz+.5)*NAV.cs;
-    NAV.walk[iz*NAV.n+ix]=blockedAt(x,z,.5,0)?0:1;
+const NAV = { cs: 1.0, n: 54, o: -27, walk: null, h: null, st: null, main: null, mainCells: [] };
+const CLIMB = 0.56, CLIMB_STAIR = 0.95;   // desnivel máximo entre celdas (las escaleras de 1 m de celda admiten dos peldaños)
+// Altura de la superficie transitable en un punto (los obstáculos son columnas sólidas desde el suelo)
+function surfaceH(x, z) {
+  let g = 0;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i];
+    if (c.top > g && x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1) g = c.top;
   }
+  return g;
+}
+// Rejilla con alturas: cada celda guarda la altura del suelo (plantas altas, tarimas, escaleras).
+// Se calcula también la zona conectada principal para no generar jugadores en huecos inaccesibles.
+function rebuildNavigation() {
+  const n = NAV.n;
+  NAV.walk = new Uint8Array(n * n); NAV.h = new Float32Array(n * n); NAV.main = new Uint8Array(n * n); NAV.st = new Uint8Array(n * n);
+  for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
+    const x = NAV.o + (ix + .5) * NAV.cs, z = NAV.o + (iz + .5) * NAV.cs, H = surfaceH(x, z);
+    NAV.h[iz * n + ix] = H;
+    for (let k = 0; k < colliders.length; k++) { const c = colliders[k]; if (c.stair && x >= c.x0 - 0.3 && x <= c.x1 + 0.3 && z >= c.z0 - 0.3 && z <= c.z1 + 0.3) { NAV.st[iz * n + ix] = 1; break; } }
+    NAV.walk[iz * n + ix] = blockedAt(x, z, .5, H) ? 0 : 1;
+  }
+  const comp = new Int32Array(n * n).fill(-1), stack = [];
+  let best = -1, bestSize = 0, cid = 0;
+  for (let s0 = 0; s0 < n * n; s0++) {
+    if (!NAV.walk[s0] || comp[s0] >= 0) continue;
+    let size = 0; stack.length = 0; stack.push(s0); comp[s0] = cid;
+    while (stack.length) {
+      const c = stack.pop(); size++;
+      const cx = c % n, cz = (c / n) | 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue;
+        const jx = cx + dx, jz = cz + dz;
+        if (jx < 0 || jz < 0 || jx >= n || jz >= n) continue;
+        const j = jz * n + jx;
+        if (!NAV.walk[j] || comp[j] >= 0 || Math.abs(NAV.h[j] - NAV.h[c]) > ((NAV.st[j] || NAV.st[c]) ? CLIMB_STAIR : CLIMB)) continue;
+        if (dx && dz && (!NAV.walk[cz * n + jx] || !NAV.walk[jz * n + cx])) continue;
+        comp[j] = cid; stack.push(j);
+      }
+    }
+    if (size > bestSize) { bestSize = size; best = cid; }
+    cid++;
+  }
+  NAV.mainCells.length = 0;
+  for (let i = 0; i < n * n; i++) if (comp[i] === best) { NAV.main[i] = 1; NAV.mainCells.push(i); }
+}
+// Puntos de patrulla: mapa base = lista manual; mapas nuevos = generados solos sobre la zona transitable
+function rebuildWaypoints() {
+  WP.length = 0;
+  if (selectedMap === 'base') { for (const w of WP_RAW) if (!blockedAt(w[0], w[1], 0.6, 0)) WP.push(w); return; }
+  const n = NAV.n;
+  for (let iz = 2; iz < n; iz += 5) for (let ix = 2; ix < n; ix += 5) {
+    let ci = -1;
+    for (let dz = -2; dz <= 2 && ci < 0; dz++) for (let dx = -2; dx <= 2; dx++) {
+      const jx = ix + dx, jz = iz + dz;
+      if (jx < 0 || jz < 0 || jx >= n || jz >= n) continue;
+      const j = jz * n + jx;
+      if (NAV.main[j] && !blockedAt(NAV.o + (jx + .5), NAV.o + (jz + .5), 0.7, NAV.h[j])) { ci = j; break; }
+    }
+    if (ci >= 0) WP.push([NAV.o + ((ci % n) + .5), NAV.o + (((ci / n) | 0) + .5)]);
+  }
+}
+// Coloca los puntos de inicio de cada mapa en zonas realmente transitables (y a su altura)
+function fixHomes() {
+  const n = NAV.n, used = new Set();
+  for (const h of MAP_HOME_DATA) {
+    let ci = navCell(h[0], h[1]);
+    const ok = ci >= 0 && NAV.main[ci] && !used.has(ci) && !blockedAt(h[0], h[1], 0.6, NAV.h[ci]) &&
+      Math.abs(Math.floor((h[0] - NAV.o) / NAV.cs) - (ci % n)) <= 0 && Math.abs(Math.floor((h[1] - NAV.o) / NAV.cs) - ((ci / n) | 0)) <= 0;
+    if (!ok) {
+      let bd = 1e9, bi = -1;
+      for (const c of NAV.mainCells) {
+        if (used.has(c)) continue;
+        const x = NAV.o + ((c % n) + .5), z = NAV.o + (((c / n) | 0) + .5);
+        if (blockedAt(x, z, 0.8, NAV.h[c])) continue;
+        const d = (x - h[0]) * (x - h[0]) + (z - h[1]) * (z - h[1]);
+        if (d < bd) { bd = d; bi = c; }
+      }
+      if (bi >= 0) { ci = bi; h[0] = NAV.o + ((ci % n) + .5); h[1] = NAV.o + (((ci / n) | 0) + .5); }
+    }
+    if (ci >= 0) { h[2] = NAV.h[ci]; used.add(ci); }
+  }
+}
+function loadMap(id) {
+  buildLevel(id); rebuildNavigation(); rebuildWaypoints(); rebuildCover(); fixHomes();
 }
 const navG = new Float32Array(NAV.n * NAV.n), navPar = new Int32Array(NAV.n * NAV.n);
 const navSeen = new Uint32Array(NAV.n * NAV.n), navDone = new Uint32Array(NAV.n * NAV.n);
@@ -990,11 +1625,25 @@ function navCell(x, z) {
   }
   return -1;
 }
+// ¿Se puede caminar en línea recta? Comprueba en la rejilla (4 celdas alrededor de cada muestra): rápido y conservador.
 function lineClear(x0, z0, x1, z1) {
-  const d = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(d / 0.5));
-  for (let i = 1; i <= n; i++) {
-    const t = i / n;
-    if (blockedAt(x0 + (x1 - x0) * t, z0 + (z1 - z0) * t, 0.46, 0)) return false;
+  const n = NAV.n, d = Math.hypot(x1 - x0, z1 - z0), steps = Math.max(1, Math.ceil(d / 0.5));
+  let ph = null;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, fx = (x0 + (x1 - x0) * t - NAV.o) / NAV.cs - 0.5, fz = (z0 + (z1 - z0) * t - NAV.o) / NAV.cs - 0.5;
+    const ix = Math.floor(fx), iz = Math.floor(fz);
+    let hmin = 1e9, hmax = -1e9, st = false;
+    for (let dz = 0; dz <= 1; dz++) for (let dx = 0; dx <= 1; dx++) {
+      const jx = ix + dx, jz = iz + dz;
+      if (jx < 0 || jz < 0 || jx >= n || jz >= n) return false;
+      const j = jz * n + jx;
+      if (!NAV.walk[j]) return false;
+      const h = NAV.h[j]; if (h < hmin) hmin = h; if (h > hmax) hmax = h;
+      if (NAV.st[j]) st = true;
+    }
+    const lim = st ? CLIMB_STAIR : CLIMB;
+    if (hmax - hmin > lim || (ph !== null && Math.abs(hmax - ph) > lim)) return false;
+    ph = hmax;
   }
   return true;
 }
@@ -1022,8 +1671,10 @@ function findPath(sx, sz, gx, gz) {
       if (jx < 0 || jz < 0 || jx >= n || jz >= n) continue;
       const j = jz * n + jx;
       if (!NAV.walk[j] || navDone[j] === navStamp) continue;
+      const dh = NAV.h[j] - NAV.h[cur];
+      if (dh > ((NAV.st[j] || NAV.st[cur]) ? CLIMB_STAIR : CLIMB)) continue;          // no se sube más de un escalón
       if (dx && dz && (!NAV.walk[cz * n + jx] || !NAV.walk[jz * n + cx])) continue;   // sin cortar esquinas
-      const ng = navG[cur] + (dx && dz ? 1.4142 : 1);
+      const ng = navG[cur] + (dx && dz ? 1.4142 : 1) + (dh < -CLIMB_STAIR ? 3 : 0);          // bajar de un salto cuesta más
       if (navSeen[j] !== navStamp || ng < navG[j]) {
         navSeen[j] = navStamp; navG[j] = ng; navPar[j] = cur;
         const hx = Math.abs(jx - gix), hz = Math.abs(jz - giz);
@@ -1040,7 +1691,7 @@ function findPath(sx, sz, gx, gz) {
   const out = [];
   let cx = sx, cz = sz, i = 0;
   while (i < pts.length) {
-    let j = pts.length - 1;
+    let j = Math.min(pts.length - 1, i + 14);
     while (j > i && !lineClear(cx, cz, pts[j].x, pts[j].z)) j--;
     out.push(pts[j]); cx = pts[j].x; cz = pts[j].z; i = j + 1;
   }
@@ -1055,21 +1706,27 @@ function pathLen(sx, sz, path) {
 // Puntos de cobertura: libres, a menos de 1.5 m de un obstáculo alto. (nx,nz) apunta hacia el obstáculo.
 const COVER = [];
 function rebuildCover() {
-  COVER.length=0;
+  COVER.length = 0;
+  const n = NAV.n;
   for (let x = -25.5; x <= 25.5; x += 0.75) for (let z = -25.5; z <= 25.5; z += 0.75) {
-    if (blockedAt(x, z, 0.5, 0)) continue;
+    const H = surfaceH(x, z);
+    if (blockedAt(x, z, 0.5, H)) continue;
+    const ix = clamp(Math.floor((x - NAV.o) / NAV.cs), 0, n - 1), iz = clamp(Math.floor((z - NAV.o) / NAV.cs), 0, n - 1);
+    if (!NAV.main[iz * n + ix]) continue;
     let bd = 1e9, bc = null, bx = 0, bz = 0;
     for (let i = 0; i < colliders.length; i++) {
-      const c = colliders[i]; if (c.top < 1.0) continue;
+      const c = colliders[i]; if (c.top - H < 1.0) continue;
       const cx = clamp(x, c.x0, c.x1), cz = clamp(z, c.z0, c.z1), d = Math.hypot(x - cx, z - cz);
       if (d < bd) { bd = d; bc = c; bx = cx; bz = cz; }
     }
     if (!bc || bd > 1.5 || bd < 1e-6) continue;
-    COVER.push({ x: x, z: z, y: groundAt(x, z, 0, 0.4), nx: (bx - x) / bd, nz: (bz - z) / bd, nh: bc.top });
+    COVER.push({ x: x, z: z, y: H, nx: (bx - x) / bd, nz: (bz - z) / bd, nh: bc.top - H });
   }
 }
 rebuildNavigation();
+rebuildWaypoints();
 rebuildCover();
+fixHomes();
 // Calidad de la cobertura de un punto frente a un tirador: 2 = oculto del todo, 1 = solo cuerpo (la cabeza asoma), 0 = expuesto
 const COVER_H = [0.45, 1.0, 1.55];
 function coverQuality(c, tx, ty, tz) {
@@ -1145,7 +1802,7 @@ function findPeek(c, th) {
   for (let dz = -3.5; dz <= 3.5; dz += 0.5) for (let dx = -3.5; dx <= 3.5; dx += 0.5) {
     const d = Math.hypot(dx, dz); if (d > 3.6 || d < 0.4) continue;
     const x = c.x + dx, z = c.z + dz;
-    if (blockedAt(x, z, 0.5, 0)) continue;
+    if (blockedAt(x, z, 0.5, c.y)) continue;
     if (rayWorld(x, c.y + 1.45, z, th.x, ty, th.z) <= 1) continue;     // no ve a la amenaza
     if (!lineClear(c.x, c.z, x, z)) continue;
     if (d < bd) { bd = d; best = { x: x, z: z }; }
@@ -1255,10 +1912,11 @@ function alertAround(src, radius) {
 // Punto libre del mapa: lejos de los enemigos y, si se puede, fuera de su vista.
 function findSpawn(f) {
   let best = null, bs = -1e9;
+  const cells = NAV.mainCells, n = NAV.n;
   for (let i = 0; i < 60; i++) {
-    const x = rnd(-25, 25), z = rnd(-25, 25);
-    if (blockedAt(x, z, 0.9, 0)) continue;
-    const y = groundAt(x, z, 0, 0.4);
+    const ci = cells[(Math.random() * cells.length) | 0];
+    const x = NAV.o + ((ci % n) + .5) + rnd(-0.3, 0.3), z = NAV.o + (((ci / n) | 0) + .5) + rnd(-0.3, 0.3), y = NAV.h[ci];
+    if (blockedAt(x, z, 0.9, y)) continue;
     let md = 60, vis = 0;
     for (let k = 0; k < fighters.length; k++) {
       const o = fighters[k];
@@ -1270,7 +1928,9 @@ function findSpawn(f) {
     const score = md - vis * 12 + rnd(0, 5);
     if (score > bs) { bs = score; best = { x: x, z: z, y: y }; }
   }
-  return best || { x: 0, z: 23, y: 0 };
+  if (best) return best;
+  const c0 = cells[0];
+  return { x: NAV.o + ((c0 % n) + .5), z: NAV.o + (((c0 / n) | 0) + .5), y: NAV.h[c0] };
 }
 
 /* ---------------------------------------------------------------- BOTS */
@@ -2188,7 +2848,7 @@ function wireUI() {
   markSel();
   $('btn-title-play').addEventListener('click', () => { Snd.init(); goSetup(); });
   $('map-select').value=selectedMap;
-  $('map-select').addEventListener('change', e => { buildLevel(e.target.value); rebuildNavigation(); rebuildCover(); applyPreview(); });
+  $('map-select').addEventListener('change', e => { loadMap(e.target.value); applyPreview(); });
   $('btn-back').addEventListener('click', goTitle);
   $('btn-start').addEventListener('click', () => { if (!setup.teams || validateTeams()) startMatch(); });
   $('btn-resume').addEventListener('click', () => { Snd.init(); requestLock(); });
@@ -2316,6 +2976,7 @@ requestAnimationFrame(frame);
 
 // Acceso para depuración
 window.__CS = {
+  loadMap: loadMap, MAPS: MAPS, colliders: colliders, HOMES: HOMES, surfaceH: surfaceH,
   colliders: colliders, rayWorld: rayWorld,
   findPath: findPath, chooseCover: chooseCover, COVER: COVER, NAV: NAV, coverQuality: coverQuality, findPeek: findPeek, WP: WP,
   update: update, P: P, enemies: enemies, fighters: fighters, match: match, setup: setup, startMatch: startMatch,
